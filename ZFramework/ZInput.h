@@ -118,6 +118,7 @@ public:
     ZWinPin     CursorWin();                    // the one that says what the pointer looks like
 
     std::atomic<uint64_t> toolTipExpires;   // gTimer time it comes down at; 0 for not until replaced. Set from any thread, read by Process()
+    std::atomic<bool> bWindowsChanged = false;     // a window was shown or hidden. Set from any thread, read by Process()
 
     std::string mClipboardText;
     std::atomic<uint32_t> mnClipboardChange = 1;    // SDL's: ClipboardChange() where the system keeps no count

@@ -830,6 +830,40 @@ bool ZWin::PaintFromParent()
     return false;
 }
 
+// The siblings are read from the frames they presented, so none of their paints is waited for.
+bool ZWin::PaintFromBehind()
+{
+    mbPaintsFromBehind = true;
+    if (!PaintFromParent())
+        return false;
+
+    std::vector<std::pair<tZBufferPtr, ZRect>> behind;
+    {
+        const std::lock_guard<std::recursive_mutex> lock(mpParentWin->mChildListMutex);
+        const auto it = std::find(mpParentWin->mChildList.begin(), mpParentWin->mChildList.end(), this);
+        for (auto under = mpParentWin->mChildList.rbegin(); it != mpParentWin->mChildList.end() && *under != this; under++)
+        {
+            ZRect rShared(mAreaInParent);
+            if ((*under)->mbVisible && (*under)->mbPaints && (*under)->mpPresented && rShared.Intersect((*under)->mAreaInParent))
+                behind.push_back({ (*under)->mpPresented, (*under)->mAreaInParent });
+        }
+    }
+
+    for (const auto& [pFrame, rFrame] : behind)
+    {
+        const std::lock_guard<std::recursive_mutex> frameLock(pFrame->GetMutex());
+        ZRect rShared(mAreaInParent);
+        if (pFrame->mRenderState == ZBuffer::kBusy_SkipRender || !rShared.Intersect(rFrame))
+            continue;
+        ZRect rSrc(rShared);
+        rSrc.Offset(-rFrame.left, -rFrame.top);
+        ZRect rDst(rShared);
+        rDst.Offset(-mAreaInParent.left, -mAreaInParent.top);
+        mpSurface->Blt(pFrame.get(), rSrc, rDst, nullptr, ZBuffer::kAlphaSource);
+    }
+    return true;
+}
+
 
 ZRect ZWin::srVisibleIn;
 
@@ -1157,6 +1191,7 @@ void ZWin::SetVisible(bool bVisible)
         }
         mbVisible = bVisible;
         InvalidateChildren();
+        gInput.bWindowsChanged = true;
         if (gpGraphicSystem && gpGraphicSystem->GetScreenBuffer())
             gpGraphicSystem->GetScreenBuffer()->SetVisibilityComputingFlag(true);
     }
@@ -1217,11 +1252,26 @@ void ZWin::BeginRepaint()
 // forever.
 void ZWin::InvalidateDependents()
 {
-    const std::lock_guard<std::recursive_mutex> lock(mChildListMutex);
-    for (auto& pChild : mChildList)
     {
-        if (pChild->mbPaintsFromParent && !pChild->mbInvalidateParentWhenInvalid)
-            pChild->Invalidate();
+        const std::lock_guard<std::recursive_mutex> lock(mChildListMutex);
+        for (auto& pChild : mChildList)
+        {
+            if (pChild->mbPaintsFromParent && !pChild->mbInvalidateParentWhenInvalid)
+                pChild->Invalidate();
+        }
+    }
+
+    // And the siblings over this one that show it (PaintFromBehind). The list is front to back.
+    if (!mpParentWin)
+        return;
+    const std::lock_guard<std::recursive_mutex> lock(mpParentWin->mChildListMutex);
+    for (auto& pSibling : mpParentWin->mChildList)
+    {
+        if (pSibling == this)
+            break;
+        ZRect rShared(mAreaInParent);
+        if (pSibling->mbPaintsFromBehind && pSibling->mbVisible && rShared.Intersect(pSibling->mAreaInParent))
+            pSibling->Invalidate();
     }
 }
 

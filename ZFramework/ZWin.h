@@ -226,6 +226,7 @@ public:
     virtual bool        OnParentAreaChange();       // called on every window below one whose area changed, for those that rearrange themselves
     virtual void        RenderToBuffer(tZBufferPtr pTexture, const ZRect& rAbsSrc, const ZRect& rDst, ZWin* pThis = nullptr); // draws a window and all its children to a destination; not part of the normal rendering loop. pThis: the window asking, left out if it is a child
     virtual bool        PaintFromParent();          // copies the parent's pixels into this one's, for transparency
+    bool                PaintFromBehind();          // the same, with the siblings under this window drawn over it: for one that lies on others of its parent
     virtual void        TransformIn();
     virtual void        TransformOut();
     virtual void        TransformTo(ZTransformation& to, int64_t nDuration);
@@ -287,6 +288,7 @@ protected:
     // Set the first time this window takes its ground from its parent (PaintFromParent). From then on a
     // repaint of the parent has to be followed by a repaint of this (see InvalidateDependents).
     bool                    mbPaintsFromParent = false;
+    bool                    mbPaintsFromBehind = false;     // the same of the siblings under it
 
     uint32_t                mDropShadowCol = 0;
     ZPoint                  mDropShadowOffset;

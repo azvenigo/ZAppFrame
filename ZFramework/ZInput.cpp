@@ -384,7 +384,17 @@ void ZInput::CheckMouseForHover()
 
     uint64_t nCurTime = gTimer.GetElapsedTime();
 
-    if (!bMouseHoverPosted && nCurTime - lastMouseMoveTime > kMouseHoverInitialTime)
+    if (nCurTime - lastMouseMoveTime <= kMouseHoverInitialTime)
+        return;
+
+    // A window may have come or gone under a pointer that hasn't moved. A message on its timer is left alone.
+    if ((bWindowsChanged || !bMouseHoverPosted) && !toolTipExpires)
+    {
+        bWindowsChanged = false;
+        CheckForMouseOverNewWindow();
+    }
+
+    if (!bMouseHoverPosted)
     {
         const ZWinPin over(gpMainWin->GetChildWindowByPoint(lastMouseMove.x, lastMouseMove.y));
         if (over)
