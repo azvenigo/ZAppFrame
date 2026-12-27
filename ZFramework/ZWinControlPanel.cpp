@@ -1,0 +1,337 @@
+#include "ZWinControlPanel.h"
+#include "ZWinBtn.h"
+#include "ZWinText.h"
+#include "ZWinSlider.h"
+#include "ZWinPanel.h"
+#include "Resources.h"
+#include "ZInput.h"
+
+using namespace std;
+
+ZWinControlPanel::ZWinControlPanel() : mbHideOnMouseExit(false)
+{
+    if (msWinName.empty())
+        msWinName = "ZWinControlPanel_" + gMessageSystem.GenerateUniqueTargetName();
+}
+
+void ZWinControlPanel::ComputeLooks()
+{
+    if (!mbStyleFromOwner)
+        mStyle = gDefaultDialogStyle;
+
+    mGroupingStyle = gDefaultGroupingStyle;
+
+    ZWin::ComputeLooks();
+}
+
+
+bool ZWinControlPanel::Init()
+{
+    if (mbInitted)
+        return true;
+
+    if (mAreaInParent.Width() > 0 && mAreaInParent.Height() > 0)
+        mrNextControl.Set(gnControlPanelEdge, gnControlPanelEdge, mAreaInParent.Width()- gnControlPanelEdge, gnControlPanelEdge + gnControlPanelButtonHeight);  
+
+
+    mbAcceptsCursorMessages = true;
+
+    mIdleSleepMS = 250;
+    return ZWin::Init();
+}
+
+void ZWinControlPanel::FitToControls()
+{
+    ZRect rFit;
+    {
+        const std::lock_guard<std::recursive_mutex> lock(mChildListMutex);
+        for (auto child : mChildList)
+            rFit.Union(child->GetArea());
+    }
+
+    rFit.Inflate(gnControlPanelEdge, gnControlPanelEdge);
+    rFit.Move(mAreaAbsolute.left, mAreaAbsolute.top);
+
+    SetArea(rFit);
+}
+
+
+
+
+
+ZWinBtn* ZWinControlPanel::Button(const std::string& sID, const string& sCaption, const std::string& sMessage)
+{
+    ZWinBtn* pBtn = mButtons[sID];
+    if (!pBtn)
+    {
+        pBtn = new ZWinBtn();
+        mButtons[sID] = pBtn;
+        ChildAdd(pBtn);
+
+        if (mrNextControl.Area() > 0)
+        {
+            pBtn->SetArea(mrNextControl);
+            mrNextControl.Offset(0, mrNextControl.Height());
+        }
+    }
+
+    if (!sCaption.empty())
+    {
+        pBtn->mCaption.sText = sCaption;
+    }
+    if (!sMessage.empty())
+    {
+        assert(sMessage[0] == '{');
+        pBtn->msButtonMessage = sMessage;
+    }
+
+
+    return pBtn;
+}
+
+ZWinBtn* ZWinControlPanel::SVGButton(const std::string& sID, const string& sSVGFilepath, const std::string& sMessage)
+{
+    ZWinBtn* pBtn = mButtons[sID];
+    if (!pBtn)
+    {
+        pBtn = new ZWinBtn();
+        mButtons[sID] = pBtn;
+        ChildAdd(pBtn);
+
+        if (mrNextControl.Area() > 0)
+        {
+            pBtn->SetArea(mrNextControl);
+            mrNextControl.Offset(0, mrNextControl.Height());
+        }
+    }
+
+    if (!sSVGFilepath.empty())
+        pBtn->mSVGImage.imageFilename = sSVGFilepath;
+    
+    if (!sMessage.empty())
+    {
+        assert(sMessage[0] == '{');
+        pBtn->msButtonMessage = sMessage;
+    }
+
+
+    return pBtn;
+}
+
+ZWinPopupPanelBtn* ZWinControlPanel::PopupPanelButton(const std::string& sID, const string& sSVGFilepath, const string& sPanelLayout, const ZFPoint& panelScaleVsBtn, const ZGUI::ePosition panelPos)
+{
+    ZWinPopupPanelBtn* pBtn = mPopupPanelButtons[sID];
+    if (!pBtn)
+    {
+        pBtn = new ZWinPopupPanelBtn();
+        mPopupPanelButtons[sID] = pBtn;
+        pBtn->mPanelLayout = sPanelLayout;
+        ChildAdd(pBtn);
+
+
+        if (mrNextControl.Area() > 0)
+        {
+            pBtn->SetArea(mrNextControl);
+            mrNextControl.Offset(0, mrNextControl.Height());
+        }
+    }
+
+    if (!sSVGFilepath.empty())
+        pBtn->mSVGImage.imageFilename = sSVGFilepath;
+
+    return pBtn;
+}
+
+
+ZWinLabel* ZWinControlPanel::Caption(const std::string& sID, const std::string& sCaption)
+{
+    ZWinLabel* pLabel = mLabels[sID];
+    if (!pLabel)
+    {
+        pLabel = new ZWinLabel();
+        mLabels[sID] = pLabel;
+        ChildAdd(pLabel);
+        if (mrNextControl.Area() > 0)
+        {
+            pLabel->SetArea(mrNextControl);
+            mrNextControl.Offset(0, mrNextControl.Height());
+        }
+    }
+
+    if (!sCaption.empty())
+        pLabel->msText = sCaption;
+
+    return pLabel;
+}
+
+
+ZWinCheck* ZWinControlPanel::Toggle(const std::string& sID, bool* pbValue, const string& sCaption, const string& sCheckMessage, const string& sUncheckMessage)
+{
+    ZWinCheck* pCheck = mChecks[sID];
+    if (!pCheck)
+    {
+        pCheck = new ZWinCheck(pbValue);
+        mChecks[sID] = pCheck;
+        if (!sCheckMessage.empty())
+        {
+            assert(sCheckMessage[0] == '{');
+            pCheck->msButtonMessage = sCheckMessage;
+        }
+        if (!sUncheckMessage.empty())
+        {
+            assert(sUncheckMessage[0] == '{');
+            pCheck->msUncheckMessage = sUncheckMessage;
+        }
+
+
+        if (!sCaption.empty())
+            pCheck->mCaption.sText = sCaption;
+
+        if (mrNextControl.Area() > 0)
+        {
+            pCheck->SetArea(mrNextControl);
+            mrNextControl.Offset(0, mrNextControl.Height());
+        }
+        ChildAdd(pCheck);
+
+    }
+    return pCheck;
+}
+
+
+ZWinSlider* ZWinControlPanel::Slider(const std::string& sID, int64_t* pnSliderValue, int64_t nMin, int64_t nMax, int64_t nMultiplier, double fThumbSizeRatio, const string& sMessage, bool bDrawValue, bool bMouseOnlyDrawValue)
+{
+    ZWinSlider* pSlider = mSliders[sID];
+    if (!pSlider)
+    {
+        pSlider = new ZWinSlider(pnSliderValue);
+        mSliders[sID] = pSlider;
+
+        pSlider->SetSliderRange(nMin, nMax, nMultiplier, fThumbSizeRatio);
+
+        if (bDrawValue && bMouseOnlyDrawValue)
+            pSlider->mBehavior |= ZWinSlider::kDrawSliderValueOnMouseOver;
+        else if (bDrawValue)
+            pSlider->mBehavior |= ZWinSlider::kDrawSliderValueAlways;
+        ChildAdd(pSlider);
+        if (mrNextControl.Area() > 0)
+        {
+            pSlider->SetArea(mrNextControl);
+            mrNextControl.Offset(0, mrNextControl.Height());
+        }
+    }
+
+    if (!sMessage.empty())
+    {
+        assert(sMessage[0] == '{');
+        pSlider->SetSliderSetMessage(sMessage);
+    }
+
+    return pSlider;
+}
+
+ZWinSliderF* ZWinControlPanel::Slider(const std::string& sID, float* pnSliderValue, float nMin, float nMax, float nMultiplier, double fThumbSizeRatio, const string& sMessage, bool bDrawValue, bool bMouseOnlyDrawValue)
+{
+    ZWinSliderF* pSlider = mSlidersF[sID];
+    if (!pSlider)
+    {
+        pSlider = new ZWinSliderF(pnSliderValue);
+        mSlidersF[sID] = pSlider;
+
+        pSlider->SetSliderRange(nMin, nMax, nMultiplier, fThumbSizeRatio);
+
+        if (bDrawValue && bMouseOnlyDrawValue)
+            pSlider->mBehavior |= ZWinSlider::kDrawSliderValueOnMouseOver;
+        else if (bDrawValue)
+            pSlider->mBehavior |= ZWinSlider::kDrawSliderValueAlways;
+        ChildAdd(pSlider);
+        if (mrNextControl.Area() > 0)
+        {
+            pSlider->SetArea(mrNextControl);
+            mrNextControl.Offset(0, mrNextControl.Height());
+        }
+    }
+
+    if (!sMessage.empty())
+    {
+        assert(sMessage[0] == '{');
+        pSlider->SetSliderSetMessage(sMessage);
+    }
+
+    return pSlider;
+}
+
+bool ZWinControlPanel::Paint()
+{
+    if (!PrePaintCheck())
+        return false;
+
+    const std::lock_guard<std::recursive_mutex> surfaceLock(mpSurface.get()->GetMutex());
+
+    if (ZGUI::DrawnFinish())
+        ZGUI::PaintSurface(mpSurface.get(), mAreaLocal, ZGUI::kSurfaceBar);
+    else
+        mpSurface->Fill(mStyle.bgCol);
+
+    // Classic only: the razor finish separates groups by the space between its keys, and an outline there
+    // would sit hard against the keys' own edges.
+    tGroupNameToWinList groups;
+    if (!ZGUI::DrawnFinish())
+        groups = GetChildGroups();
+
+    for (auto& group : groups)
+    {
+        ZRect rBounds(GetBounds(group.second));
+        rBounds.Inflate(gSpacer, gSpacer);
+        rBounds.right--;
+        rBounds.bottom--;
+
+        mpSurface->DrawRectAlpha(0x88000000, rBounds);
+        rBounds.Offset(1, 1);
+        mpSurface->DrawRectAlpha(0x88ffffff, rBounds);
+        
+        mGroupingStyle.Font()->DrawTextParagraph(mpSurface.get(), group.first, rBounds, &mGroupingStyle);
+    }
+
+    return ZWin::Paint();
+}
+
+bool ZWinControlPanel::OnMouseOut()
+{
+    mWorkToDoCV.notify_one();
+    return ZWin::OnMouseOut();
+}
+
+
+bool ZWinControlPanel::Process()
+{
+    if (gInput.captureWin == nullptr)   // only while no window has capture
+    {
+        if (!mbVisible)
+        {
+            if (mrTrigger.PtInRect(gInput.lastMouseMove))
+            {
+                SetVisible();
+                return true;
+            }
+        }
+        else
+        {
+            ZRect rOverArea(mAreaAbsolute);
+            if (mrTrigger.Width() > 0 && mrTrigger.Height() > 0)
+                rOverArea.Union(mrTrigger);
+
+            if (!rOverArea.PtInRect(gInput.lastMouseMove) && mbHideOnMouseExit)        // Hidden once the mouse is outside our area. OnMouseOut won't do: it is also called when the mouse goes over one of our controls.
+            {
+                SetVisible(false);
+                if (mpParentWin)
+                    mpParentWin->InvalidateChildren();
+                return true;
+            }
+        }
+    }
+
+    return ZWin::Process();
+}
+
+

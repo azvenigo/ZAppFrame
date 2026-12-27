@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- The mouse wheel, for ZWinKeyHints: a mouse with its wheel lit, and the two ways it turns. White
+       over a dark halo, so it shows on any photo. -->
+  <g stroke="#101010" stroke-width="3.6">
+    <rect x="5" y="2.5" width="11" height="19" rx="5.5"/>
+    <path d="M10.5 2.5 V11"/>
+    <path d="M18.7 7 L20.45 5 L22.2 7 M18.7 17 L20.45 19 L22.2 17"/>
+  </g>
+  <rect x="9.1" y="4.6" width="2.8" height="5" rx="1.4" fill="#101010" stroke="#101010" stroke-width="2"/>
+  <g stroke="#FFFFFF" stroke-width="1.6">
+    <rect x="5" y="2.5" width="11" height="19" rx="5.5"/>
+    <path d="M10.5 2.5 V4.6 M10.5 9.6 V11"/>
+    <path d="M18.7 7 L20.45 5 L22.2 7 M18.7 17 L20.45 19 L22.2 17"/>
+  </g>
+  <rect x="9.1" y="4.6" width="2.8" height="5" rx="1.4" fill="#5EC8D8"/>
+</svg>

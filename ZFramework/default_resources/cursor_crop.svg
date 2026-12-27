@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- A crosshair to aim with, and the crop mark beside it to say what the drag will do. White over
+       a dark halo, so it shows on any photo. Hotspot: the middle of the crosshair, 7,7. -->
+  <g stroke="#101010" stroke-width="4">
+    <path d="M7 2 V12 M2 7 H12"/>
+    <path d="M14.5 12 V19.5 H22"/>
+    <path d="M12 14.5 H19.5 V22"/>
+  </g>
+  <g stroke="#FFFFFF" stroke-width="1.7">
+    <path d="M7 2 V12 M2 7 H12"/>
+    <path d="M14.5 12 V19.5 H22"/>
+    <path d="M12 14.5 H19.5 V22"/>
+  </g>
+</svg>
