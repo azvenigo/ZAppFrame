@@ -32,9 +32,11 @@
 #include "ZTimer.h"
 #include "ZMainWin.h"
 #include "ZAnimator.h"
+#include "ZColorProfile.h"
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <vector>
 
 namespace ZFrameworkApp
@@ -94,6 +96,17 @@ namespace
     bool                gbDragHeld = false;         // the pointer is ours wherever it goes, for a drag between monitors
     bool                gbDragMoved = false;
     SDL_Point           gDragAt = {};               // where it was last, on the desktop
+
+    // The profile of the monitor each window is on. The screen buffer is sRGB; what goes to the screen is
+    // converted on the way.
+    struct MonitorColor
+    {
+        std::vector<uint8_t>    icc;            // what profile was made from; empty: sent as it is
+        ZMonitorProfile         profile;
+        bool                    bConvert = false;
+    };
+    std::map<SDL_WindowID, MonitorColor> gMonitorColors;
+    bool                gbMonitorColorsDirty = true;    // a window changed monitors, or a monitor its profile
 
     SDL_Cursor*         gpCursors[kCursorCount] = {};
     eCursor             gCursorShown = kCursorArrow;
@@ -990,6 +1003,9 @@ namespace
     {
         if (e.type == SDL_EVENT_WINDOW_MINIMIZED)
             gnMinimizedMS = SDL_GetTicks();
+        if ((e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) || e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED || e.type == SDL_EVENT_WINDOW_ICCPROF_CHANGED
+            || e.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED || e.type == SDL_EVENT_WINDOW_SHOWN || e.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
+            gbMonitorColorsDirty = true;
         if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST && HandleExtraEvent(e))
             return;
         if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST)
@@ -1122,6 +1138,112 @@ namespace
     }
 
 
+    // Monitor profiles ------------------------------------------------------------------------------
+
+#ifdef _WIN64
+    // In HDR, and with "Automatically manage color for apps", Windows takes every window for sRGB and does
+    // the conversion itself.
+    bool WindowsManagesColor(SDL_Window* pWindow)
+    {
+        HWND hWnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(pWindow), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+        MONITORINFOEXW monitor = {};
+        monitor.cbSize = sizeof(monitor);
+        if (!hWnd || !GetMonitorInfoW(MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST), &monitor))
+            return false;
+
+        UINT32 nPaths = 0;
+        UINT32 nModes = 0;
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &nPaths, &nModes) != ERROR_SUCCESS)
+            return false;
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths(nPaths);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(nModes);
+        if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &nPaths, paths.data(), &nModes, modes.data(), nullptr) != ERROR_SUCCESS)
+            return false;
+        paths.resize(nPaths);
+
+        for (const DISPLAYCONFIG_PATH_INFO& path : paths)
+        {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME source = {};
+            source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            source.header.size = sizeof(source);
+            source.header.adapterId = path.sourceInfo.adapterId;
+            source.header.id = path.sourceInfo.id;
+            if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS || wcscmp(source.viewGdiDeviceName, monitor.szDevice) != 0)
+                continue;
+
+            DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO color = {};
+            color.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+            color.header.size = sizeof(color);
+            color.header.adapterId = path.targetInfo.adapterId;
+            color.header.id = path.targetInfo.id;
+            if (DisplayConfigGetDeviceInfo(&color.header) == ERROR_SUCCESS && (color.advancedColorEnabled || color.wideColorEnforced))
+                return true;
+        }
+        return false;
+    }
+#endif
+
+    // Empty where the picture goes out as it is. That is always on a Mac and on Wayland: the system knows
+    // the monitor's profile there and converts every window.
+    std::vector<uint8_t> MonitorICC(SDL_Window* pWindow)
+    {
+        std::vector<uint8_t> icc;
+#ifdef _WIN64
+        if (WindowsManagesColor(pWindow))
+            return icc;
+#else
+        const char* pDriver = SDL_GetCurrentVideoDriver();
+        if (!pDriver || strcmp(pDriver, "x11") != 0)
+            return icc;
+#endif
+        size_t nBytes = 0;
+        if (void* p = SDL_GetWindowICCProfile(pWindow, &nBytes))
+        {
+            icc.assign((const uint8_t*)p, (const uint8_t*)p + nBytes);
+            SDL_free(p);
+        }
+        return icc;
+    }
+
+    void SyncMonitorColors()
+    {
+        if (!gbMonitorColorsDirty)
+            return;
+        gbMonitorColorsDirty = false;
+
+        std::vector<SDL_Window*> windows{ gpWindow };
+        for (const ExtraWindow& extra : gExtras)
+            windows.push_back(extra.pWindow);
+
+        std::map<SDL_WindowID, MonitorColor> colors;
+        for (SDL_Window* pWindow : windows)
+        {
+            const SDL_WindowID nID = SDL_GetWindowID(pWindow);
+            MonitorColor& color = colors[nID];
+            const auto it = gMonitorColors.find(nID);
+            if (it != gMonitorColors.end())
+                color = std::move(it->second);
+
+            std::vector<uint8_t> icc(MonitorICC(pWindow));
+            if (icc == color.icc)
+                continue;
+
+            const bool bConverted = color.bConvert;
+            color.icc = std::move(icc);
+            color.profile = ZMonitorProfile();
+            const bool bUsable = !color.icc.empty() && color.profile.Init(color.icc.data(), color.icc.size());
+            color.bConvert = bUsable && !color.profile.IsSRGB();
+            if (color.bConvert)
+                ZOUT("Colors are converted to the monitor's profile: ", color.profile.msDescription, "\n");
+            else if (!color.icc.empty() && !bUsable)
+                ZWARNING("The monitor's color profile isn't of a kind this can use, so colors go out as they are\n");
+            if (color.bConvert || bConverted)
+                gbFullPresent = true;
+        }
+        gMonitorColors.swap(colors);
+    }
+
+
     // Frame -----------------------------------------------------------------------------------------
 
     void RenderFrame()
@@ -1133,6 +1255,7 @@ namespace
         pScreenBuffer->BeginRender();
         pScreenBuffer->ResetChanged();
 
+        SyncMonitorColors();
         if (gbFullPresent)
         {
             gbFullPresent = false;
@@ -1288,6 +1411,15 @@ static bool PresentTo(SDL_Window* pWindow, const ZRect& rRegion, ZScreenBuffer* 
     SDL_Rect dr = { (int)(r.left - rRegion.left), (int)(r.top - rRegion.top), sr.w, sr.h };
     SDL_BlitSurface(pSrc, &sr, pWinSurface, &dr);
     SDL_DestroySurface(pSrc);
+
+    // On the window's own copy: the screen buffer stays sRGB, for whatever is drawn over it next.
+    const auto color = gMonitorColors.find(SDL_GetWindowID(pWindow));
+    if (color != gMonitorColors.end() && color->second.bConvert && (pWinSurface->format == SDL_PIXELFORMAT_XRGB8888 || pWinSurface->format == SDL_PIXELFORMAT_ARGB8888) && SDL_LockSurface(pWinSurface))
+    {
+        uint32_t* pPixels = (uint32_t*)((uint8_t*)pWinSurface->pixels + (int64_t)dr.y * pWinSurface->pitch) + dr.x;
+        color->second.profile.Convert(pPixels, dr.w, dr.h, pWinSurface->pitch);
+        SDL_UnlockSurface(pWinSurface);
+    }
 
     SDL_UpdateWindowSurfaceRects(pWindow, &dr, 1);
     return true;

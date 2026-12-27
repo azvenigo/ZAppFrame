@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <thread>
 #include <vector>
 #include "zhelpers/SIMD.h"
 
@@ -28,6 +29,33 @@ namespace
     constexpr uint32_t Sig(const char s[5]) { return ((uint32_t)s[0] << 24) | ((uint32_t)s[1] << 16) | ((uint32_t)s[2] << 8) | (uint32_t)s[3]; }
 
     const size_t kHeaderSize = 128;
+
+    double SRGBDecode(double fEncoded)
+    {
+        if (fEncoded <= 0.04045)
+            return fEncoded / 12.92;
+        return pow((fEncoded + 0.055) / 1.055, 2.4);
+    }
+
+    bool Invert(const double m[3][3], double out[3][3])
+    {
+        const double fDet = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+                          - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+                          + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+        if (fabs(fDet) < 1e-6)
+            return false;
+
+        for (int i = 0; i < 3; i++)
+        {
+            for (int j = 0; j < 3; j++)
+            {
+                const int r0 = (j + 1) % 3, r1 = (j + 2) % 3;
+                const int c0 = (i + 1) % 3, c1 = (i + 2) % 3;
+                out[i][j] = (m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0]) / fDet;
+            }
+        }
+        return true;
+    }
 
     double SRGBEncode(double fLinear)
     {
@@ -199,13 +227,8 @@ namespace
     }
 }
 
-ZColorProfile::ZColorProfile()
-{
-    memset(mFromChannel, 0, sizeof(mFromChannel));
-    mbSRGB = false;
-}
-
-bool ZColorProfile::Parse(const uint8_t* pData, size_t nSize)
+// The primaries, already adapted to D50, as [R,G,B][X,Y,Z], and the tone curves of an RGB profile.
+static bool ReadMatrixProfile(const uint8_t* pData, size_t nSize, double primary[3][3], double linear[3][256])
 {
     if (!pData || nSize < kHeaderSize + 4)
         return false;
@@ -214,8 +237,6 @@ bool ZColorProfile::Parse(const uint8_t* pData, size_t nSize)
     if (BE32(pData + 36) != Sig("acsp") || BE32(pData + 16) != Sig("RGB ") || BE32(pData + 20) != Sig("XYZ "))
         return false;
 
-    double primary[3][3];       // [R,G,B][X,Y,Z], already adapted to D50
-    double linear[3][256];
     static const char* kXYZTags[3] = { "rXYZ", "gXYZ", "bXYZ" };
     static const char* kTRCTags[3] = { "rTRC", "gTRC", "bTRC" };
     for (int c = 0; c < 3; c++)
@@ -223,6 +244,21 @@ bool ZColorProfile::Parse(const uint8_t* pData, size_t nSize)
         if (!ReadXYZ(pData, nSize, Sig(kXYZTags[c]), primary[c]) || !ReadCurve(pData, nSize, Sig(kTRCTags[c]), linear[c]))
             return false;
     }
+    return true;
+}
+
+ZColorProfile::ZColorProfile()
+{
+    memset(mFromChannel, 0, sizeof(mFromChannel));
+    mbSRGB = false;
+}
+
+bool ZColorProfile::Parse(const uint8_t* pData, size_t nSize)
+{
+    double primary[3][3];
+    double linear[3][256];
+    if (!ReadMatrixProfile(pData, nSize, primary, linear))
+        return false;
 
     // toSRGB[out][in]: linear source RGB to linear sRGB
     double toSRGB[3][3];
@@ -292,4 +328,125 @@ void ZColorProfile::ConvertToSRGB(uint32_t* pPixels, int64_t nCount) const
 
         *pPixel = (nCol & 0xff000000) | (r << 16) | (g << 8) | b;
     }
+}
+
+bool ZMonitorProfile::Init(const uint8_t* pData, size_t nSize)
+{
+    ZColorProfile profile;
+    double primary[3][3];
+    double linear[3][256];
+    if (!profile.Parse(pData, nSize) || !ReadMatrixProfile(pData, nSize, primary, linear))
+        return false;
+    msDescription = profile.msDescription;
+    mbSRGB = profile.IsSRGB();
+
+    double toXYZ[3][3];         // linear sRGB
+    double monitorXYZ[3][3];    // the monitor's own linear light, [X,Y,Z][R,G,B]
+    double fromXYZ[3][3];
+    for (int i = 0; i < 3; i++)
+    {
+        for (int j = 0; j < 3; j++)
+            monitorXYZ[i][j] = primary[j][i];
+    }
+    if (!Invert(kXYZToSRGB, toXYZ) || !Invert(monitorXYZ, fromXYZ))
+        return false;
+
+    double toMonitor[3][3];
+    for (int i = 0; i < 3; i++)
+    {
+        double fSum = 0.0;
+        for (int j = 0; j < 3; j++)
+        {
+            toMonitor[i][j] = fromXYZ[i][0] * toXYZ[0][j] + fromXYZ[i][1] * toXYZ[1][j] + fromXYZ[i][2] * toXYZ[2][j];
+            fSum += toMonitor[i][j];
+        }
+
+        // White is the monitor's white. A profile whose primaries don't add up to that isn't one to use.
+        if (fSum < 0.8 || fSum > 1.25)
+            return false;
+        for (int j = 0; j < 3; j++)
+            toMonitor[i][j] /= fSum;
+    }
+
+    const double fScale = (double)(kEncodeSize - 1);
+    for (int c = 0; c < 3; c++)
+    {
+        for (int i = 0; i < 256; i++)
+        {
+            const double fLinear = SRGBDecode((double)i / 255.0) * fScale;
+            for (int nOut = 0; nOut < 3; nOut++)
+                mFromChannel[c][i][nOut] = (float)(toMonitor[2 - nOut][c] * fLinear);
+            mFromChannel[c][i][3] = 0.0f;
+        }
+    }
+
+    // Each tone curve turned around: for every amount of light, the value that comes nearest to it.
+    mEncode.resize((size_t)kEncodeSize * 3);
+    for (int nOut = 0; nOut < 3; nOut++)
+    {
+        const double* pCurve = linear[2 - nOut];
+        const double fMost = *max_element(pCurve, pCurve + 256);
+        if (fMost <= 0.0)
+            return false;
+
+        int n = 0;
+        for (int64_t i = 0; i < kEncodeSize; i++)
+        {
+            const double fLight = (double)i / fScale * fMost;
+            while (n < 255 && pCurve[n + 1] < fLight)
+                n++;
+            const bool bNext = n < 255 && fLight > pCurve[n] && (fLight - pCurve[n]) > (pCurve[n + 1] - fLight);
+            mEncode[(size_t)(nOut * kEncodeSize + i)] = (uint8_t)(n + (bNext ? 1 : 0));
+        }
+    }
+    return true;
+}
+
+void ZMonitorProfile::ConvertRow(uint32_t* pPixels, int64_t nCount) const
+{
+    const uint8_t* pBlue = mEncode.data();
+    const uint8_t* pGreen = pBlue + kEncodeSize;
+    const uint8_t* pRed = pGreen + kEncodeSize;
+    const __m128 zero = _mm_setzero_ps();
+    const __m128 maxIndex = _mm_set1_ps((float)(kEncodeSize - 1));
+
+    // Most of a window is runs of one color.
+    uint32_t nLast = 0xff000000;
+    uint32_t nLastOut = 0;
+    bool bHaveLast = false;
+    for (uint32_t* pPixel = pPixels; pPixel < pPixels + nCount; pPixel++)
+    {
+        const uint32_t nCol = *pPixel;
+        if (!bHaveLast || ((nCol ^ nLast) & 0x00ffffff) != 0)
+        {
+            __m128 sum = _mm_add_ps(_mm_loadu_ps(mFromChannel[0][(nCol >> 16) & 0xff]), _mm_loadu_ps(mFromChannel[1][(nCol >> 8) & 0xff]));
+            sum = _mm_add_ps(sum, _mm_loadu_ps(mFromChannel[2][nCol & 0xff]));
+            sum = _mm_min_ps(_mm_max_ps(sum, zero), maxIndex);
+
+            const __m128i index = _mm_cvtps_epi32(sum);
+            nLastOut = ((uint32_t)pRed[_mm_extract_epi32(index, 2)] << 16) | ((uint32_t)pGreen[_mm_extract_epi32(index, 1)] << 8) | pBlue[_mm_cvtsi128_si32(index)];
+            nLast = nCol;
+            bHaveLast = true;
+        }
+        *pPixel = (nCol & 0xff000000) | nLastOut;
+    }
+}
+
+void ZMonitorProfile::Convert(uint32_t* pPixels, int64_t nWidth, int64_t nHeight, int64_t nStride) const
+{
+    auto Rows = [&](int64_t nFrom, int64_t nTo)
+    {
+        for (int64_t y = nFrom; y < nTo; y++)
+            ConvertRow((uint32_t*)((uint8_t*)pPixels + y * nStride), nWidth);
+    };
+
+    // A thread costs about what half a megapixel does.
+    const int64_t nMost = clamp<int64_t>((int64_t)thread::hardware_concurrency() / 2, 1, 8);
+    const int64_t nThreads = clamp<int64_t>(nWidth * nHeight / (256 * 1024), 1, nMost);
+    vector<thread> threads;
+    for (int64_t i = 1; i < nThreads; i++)
+        threads.emplace_back(Rows, nHeight * i / nThreads, nHeight * (i + 1) / nThreads);
+    Rows(0, nHeight / nThreads);
+    for (thread& t : threads)
+        t.join();
 }

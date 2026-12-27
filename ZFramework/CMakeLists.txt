@@ -104,6 +104,9 @@ ZJPEGError.h
 ZPNG.h                ZPNG.cpp
 ZBMP.h                ZBMP.cpp
 ZPDF.h                platforms/windows/ZPDF_Windows.cpp
+ZByteReader.h
+ZRAW.h                ZRAW.cpp
+ZHEIF.h               ZHEIF.cpp
 
 ZGraphicSystem.h      ZGraphicSystem.cpp
 ZGUIHelpers.h         ZGUIHelpers.cpp
@@ -211,7 +214,7 @@ target_link_libraries(ZFramework PRIVATE tinyxml2::tinyxml2)
 if(WIN32)
     target_link_libraries(ZFramework PUBLIC
         gdiplus.lib kernel32.lib user32.lib gdi32.lib winspool.lib comdlg32.lib advapi32.lib shell32.lib
-        ole32.lib oleaut32.lib uuid.lib Version.lib
+        ole32.lib oleaut32.lib uuid.lib Version.lib windowscodecs.lib
         windowsapp.lib)     # C++/WinRT, for Windows.Data.Pdf (ZPDF)
 endif()
 

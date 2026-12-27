@@ -9,6 +9,8 @@
 #include "ZGuard.h"
 #include "ZBMP.h"
 #include "ZPDF.h"
+#include "ZHEIF.h"
+#include "ZRAW.h"
 #include "ZSVG.h"
 #include "zhelpers/StringHelpers.h"
 #include "zhelpers/FileHelpers.h"
@@ -212,9 +214,25 @@ try
 
 
 #ifdef STB_IMAGE_IMPLEMENTATION
+    mEXIF.clear();
+    const bool bRAW = !bEmbedded && ZRAW::IsRAW(sFilename);
+    bool bHEIF = !bEmbedded && ZHEIF::kSupported && ZHEIF::IsHEIF(sFilename);
+
     // Read, not mapped: when a card is pulled or a server goes away, touching a mapped file ends the app.
     std::vector<uint8_t> fileData;
-    if (!bEmbedded)
+    ZRAW::Preview preview;
+    if (bRAW)
+    {
+        if (!ZRAW::ReadPreview(sFilename, preview, mEXIF, nFitWidth, nFitHeight))
+        {
+            ZDEBUG_OUT("ERROR: No preview in ", sFilename, "\n");
+            return false;
+        }
+
+        pScanFileData = preview.jpeg.data();
+        nFileSize = preview.jpeg.size();
+    }
+    else if (!bEmbedded)
     {
         if (!FH::ReadWholeFile(filename, fileData))
         {
@@ -229,10 +247,14 @@ try
     if (nFileSize == 0 || nFileSize > (size_t)INT_MAX)      // the decoders take an int
         return false;
 
-    const bool bJPEG = (sExt == ".jpg" || sExt == ".jpeg");
+    // Some phones and sites hand out a JPEG under the name of a HEIC.
+    const bool bNamedWrong = bHEIF && nFileSize > 2 && pScanFileData[0] == 0xff && pScanFileData[1] == 0xd8;
+    bHEIF = bHEIF && !bNamedWrong;
+    const bool bJPEG = (bRAW || bNamedWrong || sExt == ".jpg" || sExt == ".jpeg");
 
-    mEXIF.clear();
-    if (bJPEG)
+    if (bHEIF)
+        ZHEIF::ReadEXIF(sFilename, mEXIF);
+    else if (bJPEG && !bRAW)
         mEXIF.parseFrom(pScanFileData, (unsigned)nFileSize);
 
     // The fit box is in display orientation; a 90-degree EXIF orientation means the pixels as
@@ -252,8 +274,21 @@ try
     int64_t nSourceHeight = 0;
     if (bLoaded)
     {
-        nSourceWidth = mSourceSize.x;       // LoadFromJPEG leaves the as-encoded size here
-        nSourceHeight = mSourceSize.y;
+        nSourceWidth = bRAW ? preview.nWidth : mSourceSize.x;       // LoadFromJPEG leaves the as-encoded size here
+        nSourceHeight = bRAW ? preview.nHeight : mSourceSize.y;
+    }
+    else if (bHEIF)
+    {
+        ZHEIF::Image image;
+        if (!ZHEIF::Decode(pScanFileData, nFileSize, image) || !AllocateUncleared(image.nWidth, image.nHeight))
+        {
+            ZDEBUG_OUT("ZBuffer::LoadBuffer failed to load ", sFilename, "\n");
+            return false;
+        }
+        memcpy(mpPixels, image.pixels.data(), image.pixels.size() * sizeof(uint32_t));
+        nSourceWidth = image.nWidth;
+        nSourceHeight = image.nHeight;
+        icc = std::move(image.icc);
     }
     else
     {
@@ -854,6 +889,11 @@ bool ZBuffer::SaveBuffer(const std::string& sName, int32_t nJpegQuality)
 
 bool ZBuffer::ReadEXIFFromFile(const std::string& sName, easyexif::EXIFInfo& info)
 {
+    if (ZRAW::IsRAW(sName))
+        return ZRAW::ReadEXIF(sName, info);
+    if (ZHEIF::IsHEIF(sName))
+        return ZHEIF::ReadEXIF(sName, info);
+
     std::filesystem::path filename(sName);
     std::ifstream file(filename, std::ios::binary);
     if (!file)
