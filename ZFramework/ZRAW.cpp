@@ -505,10 +505,15 @@ namespace
         {
             uint64_t nOffset = 0;
             uint64_t nBytes = 0;
+            int nDepth = 0;
             function<bool(const ZMediaBox&)> onBox = [&](const ZMediaBox& box)
             {
                 if (box.nType == ZBoxType("mdia") || box.nType == ZBoxType("minf") || box.nType == ZBoxType("stbl"))
-                    ZForEachBox(mFile, box.nFrom, box.nTo, onBox);
+                {
+                    if (++nDepth < 8)
+                        ZForEachBox(mFile, box.nFrom, box.nTo, onBox);
+                    nDepth--;
+                }
                 else if (box.nType == ZBoxType("stsz"))
                 {
                     nBytes = mFile.U32(box.nFrom + 4, false);       // one size for all, or a list
@@ -537,7 +542,7 @@ namespace
 
         void ReadHeap(uint64_t nFrom, uint64_t nTo, bool bIntel, int nDepth)
         {
-            if (nDepth > 8 || nTo > mFile.Size() || nFrom + 4 > nTo)
+            if (nDepth > 8 || ++mnHeaps > 256 || nTo > mFile.Size() || nFrom + 4 > nTo)
                 return;
             const uint64_t nDirectory = nFrom + mFile.U32(nTo - 4, bIntel);
             const uint32_t nCount = mFile.U16(nDirectory, bIntel);
@@ -610,6 +615,7 @@ namespace
         }
 
         vector<Candidate>       mJPEGs;
+        int                     mnHeaps = 0;    // read so far: a damaged file can hold one inside itself
     };
 }
 
