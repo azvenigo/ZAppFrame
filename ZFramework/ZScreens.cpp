@@ -15,6 +15,7 @@ namespace ZScreens
         std::mutex      gMutex;
         int64_t         gnCount = 1;
         int64_t         gnMain = 1;
+        bool            gbMainFull = false;     // the main window covers all of its monitor
         uint32_t        gnWant = 0;
         ZPoint          gSizes[kMaxScreens + 1];
         std::string     gsTitles[kMaxScreens + 1];
@@ -33,6 +34,11 @@ namespace ZScreens
                     x += gSizes[i].x + kGap;
             }
             return ZRect(x, 0, x + gSizes[nScreen].x, gSizes[nScreen].y);
+        }
+
+        bool AvailableLocked(int64_t nScreen)
+        {
+            return nScreen >= 1 && nScreen <= gnCount && gnCount > 1 && (nScreen != gnMain || !gbMainFull);
         }
     }
 
@@ -54,6 +60,12 @@ namespace ZScreens
         return nScreen >= 1 && nScreen <= gnCount;
     }
 
+    bool Available(int64_t nScreen)
+    {
+        const std::lock_guard<std::mutex> lock(gMutex);
+        return AvailableLocked(nScreen);
+    }
+
     void Want(uint32_t nMask)
     {
         const std::lock_guard<std::mutex> lock(gMutex);
@@ -69,7 +81,7 @@ namespace ZScreens
         uint32_t nMask = 0;
         for (int64_t i = 1; i <= gnCount; i++)
         {
-            if (i != gnMain)
+            if (AvailableLocked(i))
                 nMask |= nWant & (1u << i);
         }
         return nMask;
@@ -119,7 +131,7 @@ namespace ZScreens
     void DragOver(int64_t nScreen)
     {
         const std::lock_guard<std::mutex> lock(gMutex);
-        if (gbDragging && nScreen >= 1 && nScreen <= kMaxScreens)
+        if (gbDragging && nScreen != gnMain && nScreen >= 1 && nScreen <= kMaxScreens)
             gnDragged |= 1u << nScreen;
     }
 
@@ -190,15 +202,16 @@ namespace ZScreens
         return ZRect(x, y, x + w, y + h);
     }
 
-    bool SetScreens(int64_t nCount, int64_t nMain)
+    bool SetScreens(int64_t nCount, int64_t nMain, bool bMainFull)
     {
         const std::lock_guard<std::mutex> lock(gMutex);
         nCount = std::clamp<int64_t>(nCount, 1, kMaxScreens);
         nMain = std::clamp<int64_t>(nMain, 1, nCount);
-        if (nCount == gnCount && nMain == gnMain)
+        if (nCount == gnCount && nMain == gnMain && bMainFull == gbMainFull)
             return false;
         gnCount = nCount;
         gnMain = nMain;
+        gbMainFull = bMainFull;
         return true;
     }
 

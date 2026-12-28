@@ -1187,10 +1187,10 @@ void SyncScreens()
     if (monitors.empty())
         return;         // between display modes: the change that ends it comes back here
     const auto itMain = std::find(monitors.begin(), monitors.end(), MonitorFromWindow(ghWnd, MONITOR_DEFAULTTONEAREST));
-    bool bChanged = ZScreens::SetScreens((int64_t)monitors.size(), itMain == monitors.end() ? 1 : (itMain - monitors.begin()) + 1);
+    const bool bFullscreen = gGraphicSystem.mbFullScreen;
+    bool bChanged = ZScreens::SetScreens((int64_t)monitors.size(), itMain == monitors.end() ? 1 : (itMain - monitors.begin()) + 1, bFullscreen);
 
     const uint32_t nWanted = ZScreens::Wanted();
-    const bool bFullscreen = gGraphicSystem.mbFullScreen;
     for (size_t i = gExtras.size(); i-- > 0; )
     {
         const ExtraWindow extra = gExtras[i];

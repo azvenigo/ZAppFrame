@@ -644,10 +644,10 @@ namespace
             return;         // between display modes: the change that ends it comes back here
         const SDL_DisplayID mainDisplay = SDL_GetDisplayForWindow(gpWindow);
         const auto itMain = std::find(displays.begin(), displays.end(), mainDisplay);
-        bool bChanged = ZScreens::SetScreens((int64_t)displays.size(), itMain == displays.end() ? 1 : (itMain - displays.begin()) + 1);
+        const bool bFullscreen = IsFullscreen();
+        bool bChanged = ZScreens::SetScreens((int64_t)displays.size(), itMain == displays.end() ? 1 : (itMain - displays.begin()) + 1, bFullscreen);
 
         const uint32_t nWanted = ZScreens::Wanted();
-        const bool bFullscreen = IsFullscreen();
         for (size_t i = gExtras.size(); i-- > 0; )
         {
             const ExtraWindow& extra = gExtras[i];
@@ -869,26 +869,29 @@ namespace
         const int64_t nScreen = (std::find(displays.begin(), displays.end(), SDL_GetDisplayForPoint(&pt)) - displays.begin()) + 1;
         SDL_Window* pWindow = gpWindow;
         ZRect rRegion(grFullArea);
-        if (nScreen != ZScreens::MainScreen() && nScreen <= (int64_t)displays.size())
+        if (nScreen <= (int64_t)displays.size())
         {
+            SDL_Rect r = {};
+            SDL_GetWindowPosition(gpWindow, &r.x, &r.y);
+            SDL_GetWindowSize(gpWindow, &r.w, &r.h);
+            const bool bOverMain = SDL_PointInRect(&pt, &r);        // it can reach over to another monitor
+            const bool bOnMain = nScreen == ZScreens::MainScreen();
+
             const auto it = std::find_if(gExtras.begin(), gExtras.end(), [nScreen](const ExtraWindow& e) { return e.nScreen == nScreen; });
             const ZRect rScreen(ZScreens::Area(nScreen));
             if (it != gExtras.end() && rScreen.Width() > 0)
             {
-                pWindow = it->pWindow;
-                rRegion = rScreen;
-            }
-            else
-            {
-                // The main window can reach over there.
-                SDL_Rect r = {};
-                SDL_GetWindowPosition(gpWindow, &r.x, &r.y);
-                SDL_GetWindowSize(gpWindow, &r.w, &r.h);
-                if (!SDL_PointInRect(&pt, &r))
+                // With both on one monitor, the one in front: the drag began in it, or it has the focus.
+                if (!bOnMain || !bOverMain || SDL_GetKeyboardFocus() == it->pWindow)
                 {
-                    ZScreens::DragOver(nScreen);
-                    return gInput.lastMouseMove;
+                    pWindow = it->pWindow;
+                    rRegion = rScreen;
                 }
+            }
+            else if (!bOnMain && !bOverMain)
+            {
+                ZScreens::DragOver(nScreen);
+                return gInput.lastMouseMove;
             }
         }
 
