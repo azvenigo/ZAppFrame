@@ -98,10 +98,11 @@ public:
     std::string msLoadButtonMessage;
     std::string msSaveButtonMessage;
 
-    // A picture that is picked by clicking it. msClickMessage is posted by a click and by nothing
-    // else: not by a drag, which still pans one zoomed past the window, nor with the zoom key held.
-    // The pointer over it is the pointing hand. msHoverMessage is posted as the pointer comes over
-    // (on=1) and goes (on=0). Both are set before Init and left alone.
+    // A picture that is picked by clicking it. msClickMessage is posted by a click on the picture
+    // itself, not on the empty window round it, and by nothing else: not by a drag, which still pans
+    // one zoomed past the window, nor with the zoom key held. The pointer over it is the pointing
+    // hand. msHoverMessage is posted as the pointer comes over the picture (on=1) and goes (on=0).
+    // Both are set before Init and left alone.
     std::string msClickMessage;
     std::string msHoverMessage;
 
@@ -156,6 +157,10 @@ private:
     uint64_t            mnMapThumbVersion = 0;
     bool                mbClickDown = false;    // a press that is a click until it moves
     std::atomic<bool>   mbClickMoved = false;   // it has: a pan. CursorWanted reads this on the main thread
+    std::atomic<bool>   mbOnPicture = false;    // the pointer is, for one with a click or hover message; so is this
+    bool                OnPicture(int64_t x, int64_t y) const { return mpImage && mImageArea.PtInRect(x, y) && mAreaLocal.PtInRect(x, y); }
+    void                CheckOnPicture();
+    void                SetOnPicture(bool bOn);
     ZPoint              mClickStart;
     ZRect               mImageArea;
     ZRect               mrSelection;

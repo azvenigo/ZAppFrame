@@ -110,7 +110,7 @@ bool ZWinImage::OnMouseUpL(int64_t x, int64_t y)
             mbClickMoved = false;
             Invalidate();
         }
-        else if (mAreaLocal.PtInRect(x, y))
+        else if (OnPicture(x, y))
             gMessageSystem.Post(ZMessage(msClickMessage));
         return true;
     }
@@ -159,7 +159,7 @@ eCursor ZWinImage::CursorWanted()
         return kCursorHand;
 
     if (!msClickMessage.empty())
-        return mbClickMoved ? kCursorHand : kCursorPoint;
+        return mbClickMoved ? kCursorHand : mbOnPicture ? kCursorPoint : kCursorArrow;
 
     if ((mBehavior & kScrollable) != 0 && AmCapturing())
         return kCursorHand;
@@ -216,14 +216,17 @@ bool ZWinImage::OnMouseDownL(int64_t x, int64_t y)
 
     if (!msClickMessage.empty())
     {
-        if (mpImage && SetCapture())
+        // Beside the picture there is only a pan to start, of one zoomed past the window.
+        const bool bOnPicture = OnPicture(x, y);
+        if (mpImage && (bOnPicture || PastWindow()) && SetCapture())
         {
             mbClickDown = true;
-            mbClickMoved = false;
+            mbClickMoved = !bOnPicture;
             mClickStart.Set(x, y);
             mMouseDownOffset.Set(mImageArea.left - x, mImageArea.top - y);
+            return true;
         }
-        return true;
+        return ZWin::OnMouseDownL(x, y);    // the parent's
     }
 
     // With or without an image: what the parent lays over us, such as a caption it makes clickable,
@@ -350,8 +353,26 @@ void ZWinImage::ToggleZoom(int64_t x, int64_t y)
 }
 
 
+// By where the pointer is now: a move is queued, and can get here after the pointer has gone.
+void ZWinImage::CheckOnPicture()
+{
+    if (!msClickMessage.empty() || !msHoverMessage.empty())
+        SetOnPicture(gInput.mouseOverWin == this && OnPicture(gInput.lastMouseMove.x - mAreaAbsolute.left, gInput.lastMouseMove.y - mAreaAbsolute.top));
+}
+
+void ZWinImage::SetOnPicture(bool bOn)
+{
+    if (mbOnPicture.exchange(bOn) == bOn || msHoverMessage.empty())
+        return;
+    ZMessage hover(msHoverMessage);
+    hover.SetParam("on", bOn ? "1" : "0");
+    gMessageSystem.Post(hover);
+}
+
 bool ZWinImage::OnMouseMove(int64_t x, int64_t y)
 {
+    CheckOnPicture();
+
     if ((mBehavior & kShowCaptionOnMouseOver) != 0)
     {
         if (gInput.lastMouseMove.x < 20 || gInput.lastMouseMove.x > mAreaLocal.right - 20 || gInput.lastMouseMove.y < 20 || gInput.lastMouseMove.y > mAreaLocal.bottom - 20 ||
@@ -448,12 +469,7 @@ bool ZWinImage::OnMouseMove(int64_t x, int64_t y)
 
 bool ZWinImage::OnMouseIn()
 {
-    if (!msHoverMessage.empty())
-    {
-        ZMessage hover(msHoverMessage);
-        hover.SetParam("on", "1");
-        gMessageSystem.Post(hover);
-    }
+    CheckOnPicture();
     return ZWin::OnMouseIn();
 }
 
@@ -461,12 +477,7 @@ bool ZWinImage::OnMouseOut()
 {
     if (!AmCapturing())
         SetCropNear(false);
-    if (!msHoverMessage.empty())
-    {
-        ZMessage hover(msHoverMessage);
-        hover.SetParam("on", "0");
-        gMessageSystem.Post(hover);
-    }
+    SetOnPicture(false);
     return ZWin::OnMouseOut();
 }
 
@@ -1024,6 +1035,9 @@ bool ZWinImage::Paint()
       mpSurface.get()->Fill(mFillColor);
 
     ZASSERT(mpSurface.get()->GetPixels() != nullptr);
+
+    // Another picture may have come up under a pointer that hasn't moved.
+    CheckOnPicture();
 
     tZBufferPtr pRenderImage = mpImage;
     ZRect rRenderArea = mImageArea;
