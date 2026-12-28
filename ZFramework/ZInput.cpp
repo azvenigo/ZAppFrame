@@ -364,8 +364,9 @@ void ZInput::CheckForMouseOverNewWindow()
             pMouseOverWin->OnMouseIn();
 
         // A tooltip is up and the cursor has moved to a different window, or to none: pMouseOverWin is null
-        // over a gap between windows or off the app. An empty string hides the tooltip.
-        if (TooltipVisible())
+        // over a gap between windows or off the app. An empty string hides the tooltip. A message on its
+        // timer stays: the menu closing under the pointer would take down what its item had to say.
+        if (TooltipVisible() && !toolTipExpires)
         {
             if (pMouseOverWin)
                 ShowTooltip(pMouseOverWin->GetTooltip());
@@ -399,7 +400,9 @@ void ZInput::CheckMouseForHover()
         const ZWinPin over(gpMainWin->GetChildWindowByPoint(lastMouseMove.x, lastMouseMove.y));
         if (over)
         {
-            ShowTooltip(over->GetTooltip());
+            const string sTooltip(over->GetTooltip());
+            if (!sTooltip.empty() || !toolTipExpires)
+                ShowTooltip(sTooltip);
             PostTo(captureWin, ZMessage("cursor_msg", "subtype", "hover", "x", lastMouseMove.x, "y", lastMouseMove.y));
         }
 

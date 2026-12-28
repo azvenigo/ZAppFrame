@@ -185,6 +185,82 @@ namespace
         }
         return false;
     }
+
+    using tFilePtr = std::unique_ptr<FILE, int(*)(FILE*)>;
+
+    // For fread, which asks the system for all that is wanted at once. Visual C++'s ifstream asks for 4 KB
+    // at a time and relies on Windows reading ahead: with a dozen pictures coming from a network share
+    // that fell behind, and each took ten times as long.
+    tFilePtr OpenToRead(const std::filesystem::path& filename)
+    {
+#ifdef _WIN32
+        return tFilePtr(_wfopen(filename.c_str(), L"rb"), fclose);
+#else
+        return tFilePtr(fopen(filename.c_str(), "rb"), fclose);
+#endif
+    }
+
+    bool ReadPictureFile(const std::filesystem::path& filename, std::vector<uint8_t>& data)
+    {
+        std::error_code ec;
+        const uint64_t nSize = std::filesystem::file_size(filename, ec);
+        const tFilePtr pFile(OpenToRead(filename));
+        if (ec || !pFile)
+            return false;
+
+        data.resize((size_t)nSize);
+        return nSize == 0 || fread(data.data(), 1, data.size(), pFile.get()) == data.size();
+    }
+
+    // A Photoshop file without its layers. They can be a gigabyte, and only the flattened picture after
+    // them is ever drawn. False if it isn't laid out as it should be.
+    bool ReadPSDWithoutLayers(const std::filesystem::path& filename, std::vector<uint8_t>& data)
+    {
+        std::error_code ec;
+        uint64_t nLeft = std::filesystem::file_size(filename, ec);
+        const tFilePtr pFile(OpenToRead(filename));
+        if (ec || !pFile)
+            return false;
+
+        data.clear();
+        auto Read = [&](uint64_t nBytes)
+        {
+            if (nBytes > nLeft)
+                return false;
+            nLeft -= nBytes;
+            data.resize(data.size() + (size_t)nBytes);
+            return nBytes == 0 || fread(data.data() + data.size() - nBytes, 1, (size_t)nBytes, pFile.get()) == (size_t)nBytes;
+        };
+        auto LastLength = [&]()     // big-endian
+        {
+            const uint8_t* p = data.data() + data.size() - 4;
+            return ((uint64_t)p[0] << 24) | ((uint64_t)p[1] << 16) | ((uint64_t)p[2] << 8) | (uint64_t)p[3];
+        };
+
+        // The header, then the color table, the image resources and the layers, each after its length.
+        if (!Read(26) || memcmp(data.data(), "8BPS\0\1", 6) != 0)
+            return false;
+        for (int i = 0; i < 2; i++)
+        {
+            if (!Read(4) || !Read(LastLength()))
+                return false;
+        }
+        if (!Read(4))
+            return false;
+
+        const uint64_t nLayers = LastLength();
+        if (nLayers > nLeft)
+            return false;
+#ifdef _WIN32
+        if (_fseeki64(pFile.get(), (int64_t)nLayers, SEEK_CUR) != 0)
+#else
+        if (fseeko(pFile.get(), (off_t)nLayers, SEEK_CUR) != 0)
+#endif
+            return false;
+        nLeft -= nLayers;
+        memset(data.data() + data.size() - 4, 0, 4);
+        return Read(nLeft);
+    }
 }
 
 // Any exception (out of memory, say) is a picture that didn't load: this runs on worker threads,
@@ -234,7 +310,8 @@ try
     }
     else if (!bEmbedded)
     {
-        if (!FH::ReadWholeFile(filename, fileData))
+        const bool bWithoutLayers = (sExt == ".psd") && ReadPSDWithoutLayers(filename, fileData);
+        if (!bWithoutLayers && !ReadPictureFile(filename, fileData))
         {
             ZDEBUG_OUT("ERROR: Could not read ", sFilename, "\n");
             return false;
