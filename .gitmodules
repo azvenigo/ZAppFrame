@@ -4,3 +4,6 @@
 [submodule "external/libjpeg-turbo"]
 	path = external/libjpeg-turbo
 	url = https://github.com/libjpeg-turbo/libjpeg-turbo
+[submodule "external/ZLibraries"]
+	path = external/ZLibraries
+	url = https://github.com/azvenigo/ZLibraries.git

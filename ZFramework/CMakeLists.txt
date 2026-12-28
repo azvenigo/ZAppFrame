@@ -11,56 +11,53 @@
 cmake_minimum_required(VERSION 3.15)
 
 ####################
-# ZLibraries: checked out beside the project being built: beside ZAppFrame when that is built by
-# itself, beside the app's repo when ZAppFrame is a submodule of one. -DZLIBRARIES_DIR=<path> to
-# use one somewhere else.
+# ZLibraries: a submodule under external/. -DZLIBRARIES_DIR=<path> to use another checkout.
 
-get_filename_component(ZLIBRARIES_DEFAULT_DIR "${CMAKE_SOURCE_DIR}/../ZLibraries" ABSOLUTE)
+get_filename_component(ZLIBRARIES_DEFAULT_DIR "${CMAKE_CURRENT_LIST_DIR}/../external/ZLibraries" ABSOLUTE)
 set(ZLIBRARIES_DIR "${ZLIBRARIES_DEFAULT_DIR}" CACHE PATH "The ZLibraries checkout")
-set(ZLIBRARIES_COMMON "${ZLIBRARIES_DIR}/Common")
 
-if(NOT EXISTS "${ZLIBRARIES_COMMON}/zhelpers/Registry.h")
+if(NOT EXISTS "${ZLIBRARIES_DIR}/zhelpers/Registry.h")
     message(FATAL_ERROR
         "ZLibraries not found at ${ZLIBRARIES_DIR}.\n"
-        "Check it out beside this project, or set ZLIBRARIES_DIR:\n"
-        "    git clone https://github.com/azvenigo/ZLibraries.git")
+        "It is a git submodule. Run:\n"
+        "    git submodule update --init --recursive")
 endif()
 
 set(COMMON_FILES
-${ZLIBRARIES_COMMON}/zhelpers/FileHelpers.h      ${ZLIBRARIES_COMMON}/zhelpers/FileHelpers.cpp
-${ZLIBRARIES_COMMON}/zhelpers/HTTPCache.h        ${ZLIBRARIES_COMMON}/zhelpers/HTTPCache.cpp
-${ZLIBRARIES_COMMON}/zhelpers/CLI_Parser.h       ${ZLIBRARIES_COMMON}/zhelpers/CLI_Parser.cpp
-${ZLIBRARIES_COMMON}/zhelpers/CLI_Common.h       ${ZLIBRARIES_COMMON}/zhelpers/CLI_Common.cpp
-${ZLIBRARIES_COMMON}/zhelpers/Table.h            ${ZLIBRARIES_COMMON}/zhelpers/Table.cpp
-${ZLIBRARIES_COMMON}/zhelpers/FormatHelpers.h    ${ZLIBRARIES_COMMON}/zhelpers/FormatHelpers.cpp
-${ZLIBRARIES_COMMON}/zhelpers/DebugHelpers.h     ${ZLIBRARIES_COMMON}/zhelpers/DebugHelpers.cpp
-${ZLIBRARIES_COMMON}/zhelpers/LoggingHelpers.h   ${ZLIBRARIES_COMMON}/zhelpers/LoggingHelpers.cpp
-${ZLIBRARIES_COMMON}/zhelpers/StringHelpers.h    ${ZLIBRARIES_COMMON}/zhelpers/StringHelpers.cpp
-${ZLIBRARIES_COMMON}/zhelpers/RandHelpers.h      ${ZLIBRARIES_COMMON}/zhelpers/RandHelpers.cpp
-${ZLIBRARIES_COMMON}/zhelpers/ThreadPool.h
-${ZLIBRARIES_COMMON}/zhelpers/Registry.h         ${ZLIBRARIES_COMMON}/zhelpers/Registry.cpp
-${ZLIBRARIES_COMMON}/zhelpers/FileLogger.h       ${ZLIBRARIES_COMMON}/zhelpers/FileLogger.cpp
-${ZLIBRARIES_COMMON}/zhelpers/ZPath.h            ${ZLIBRARIES_COMMON}/zhelpers/ZPath.cpp
-${ZLIBRARIES_COMMON}/zhelpers/ZUpdate.h          ${ZLIBRARIES_COMMON}/zhelpers/ZUpdate.cpp
-${ZLIBRARIES_COMMON}/zhelpers/ZError.h
-${ZLIBRARIES_COMMON}/zhelpers/ZTrueType.h      ${ZLIBRARIES_COMMON}/zhelpers/ZTrueType.cpp
-${ZLIBRARIES_COMMON}/zhelpers/OSHelpers.h      ${ZLIBRARIES_COMMON}/zhelpers/OSHelpers.cpp
-${ZLIBRARIES_COMMON}/zhelpers/ZFileIndexer.h   ${ZLIBRARIES_COMMON}/zhelpers/ZFileIndexer.cpp
-${ZLIBRARIES_COMMON}/../ZZip/zlibAPI.h        ${ZLIBRARIES_COMMON}/../ZZip/zlibAPI.cpp
-${ZLIBRARIES_COMMON}/zhelpers/file/ZFile.h       ${ZLIBRARIES_COMMON}/zhelpers/file/ZFile.cpp
-${ZLIBRARIES_COMMON}/zhelpers/file/ZFileLocal.h  ${ZLIBRARIES_COMMON}/zhelpers/file/ZFileLocal.cpp
-${ZLIBRARIES_COMMON}/zhelpers/file/ZFileHTTP.h   ${ZLIBRARIES_COMMON}/zhelpers/file/ZFileHTTP.cpp
-${ZLIBRARIES_COMMON}/zhelpers/file/ZFileRAM.h    ${ZLIBRARIES_COMMON}/zhelpers/file/ZFileRAM.cpp
-${ZLIBRARIES_COMMON}/json/json.hpp
-${ZLIBRARIES_COMMON}/stb/stb_image.h
-${ZLIBRARIES_COMMON}/stb/stb_image_write.h
-${ZLIBRARIES_COMMON}/stb/stb_truetype.h
-${ZLIBRARIES_COMMON}/easyexif/exif.h             ${ZLIBRARIES_COMMON}/easyexif/exif.cpp
+${ZLIBRARIES_DIR}/zhelpers/FileHelpers.h      ${ZLIBRARIES_DIR}/zhelpers/FileHelpers.cpp
+${ZLIBRARIES_DIR}/zhelpers/HTTPCache.h        ${ZLIBRARIES_DIR}/zhelpers/HTTPCache.cpp
+${ZLIBRARIES_DIR}/zhelpers/CLI_Parser.h       ${ZLIBRARIES_DIR}/zhelpers/CLI_Parser.cpp
+${ZLIBRARIES_DIR}/zhelpers/CLI_Common.h       ${ZLIBRARIES_DIR}/zhelpers/CLI_Common.cpp
+${ZLIBRARIES_DIR}/zhelpers/Table.h            ${ZLIBRARIES_DIR}/zhelpers/Table.cpp
+${ZLIBRARIES_DIR}/zhelpers/FormatHelpers.h    ${ZLIBRARIES_DIR}/zhelpers/FormatHelpers.cpp
+${ZLIBRARIES_DIR}/zhelpers/DebugHelpers.h     ${ZLIBRARIES_DIR}/zhelpers/DebugHelpers.cpp
+${ZLIBRARIES_DIR}/zhelpers/LoggingHelpers.h   ${ZLIBRARIES_DIR}/zhelpers/LoggingHelpers.cpp
+${ZLIBRARIES_DIR}/zhelpers/StringHelpers.h    ${ZLIBRARIES_DIR}/zhelpers/StringHelpers.cpp
+${ZLIBRARIES_DIR}/zhelpers/RandHelpers.h      ${ZLIBRARIES_DIR}/zhelpers/RandHelpers.cpp
+${ZLIBRARIES_DIR}/zhelpers/ThreadPool.h
+${ZLIBRARIES_DIR}/zhelpers/Registry.h         ${ZLIBRARIES_DIR}/zhelpers/Registry.cpp
+${ZLIBRARIES_DIR}/zhelpers/FileLogger.h       ${ZLIBRARIES_DIR}/zhelpers/FileLogger.cpp
+${ZLIBRARIES_DIR}/zhelpers/ZPath.h            ${ZLIBRARIES_DIR}/zhelpers/ZPath.cpp
+${ZLIBRARIES_DIR}/zhelpers/ZUpdate.h          ${ZLIBRARIES_DIR}/zhelpers/ZUpdate.cpp
+${ZLIBRARIES_DIR}/zhelpers/ZError.h
+${ZLIBRARIES_DIR}/zhelpers/ZTrueType.h      ${ZLIBRARIES_DIR}/zhelpers/ZTrueType.cpp
+${ZLIBRARIES_DIR}/zhelpers/OSHelpers.h      ${ZLIBRARIES_DIR}/zhelpers/OSHelpers.cpp
+${ZLIBRARIES_DIR}/zhelpers/ZFileIndexer.h   ${ZLIBRARIES_DIR}/zhelpers/ZFileIndexer.cpp
+${ZLIBRARIES_DIR}/ZZip/zlibAPI.h        ${ZLIBRARIES_DIR}/ZZip/zlibAPI.cpp
+${ZLIBRARIES_DIR}/zhelpers/file/ZFile.h       ${ZLIBRARIES_DIR}/zhelpers/file/ZFile.cpp
+${ZLIBRARIES_DIR}/zhelpers/file/ZFileLocal.h  ${ZLIBRARIES_DIR}/zhelpers/file/ZFileLocal.cpp
+${ZLIBRARIES_DIR}/zhelpers/file/ZFileHTTP.h   ${ZLIBRARIES_DIR}/zhelpers/file/ZFileHTTP.cpp
+${ZLIBRARIES_DIR}/zhelpers/file/ZFileRAM.h    ${ZLIBRARIES_DIR}/zhelpers/file/ZFileRAM.cpp
+${ZLIBRARIES_DIR}/external/json/json.hpp
+${ZLIBRARIES_DIR}/external/stb/stb_image.h
+${ZLIBRARIES_DIR}/external/stb/stb_image_write.h
+${ZLIBRARIES_DIR}/external/stb/stb_truetype.h
+${ZLIBRARIES_DIR}/external/easyexif/exif.h             ${ZLIBRARIES_DIR}/external/easyexif/exif.cpp
 
-${ZLIBRARIES_COMMON}/zlib/deflate.c   ${ZLIBRARIES_COMMON}/zlib/inflate.c
-${ZLIBRARIES_COMMON}/zlib/adler32.c   ${ZLIBRARIES_COMMON}/zlib/zutil.c     ${ZLIBRARIES_COMMON}/zlib/crc32.c
-${ZLIBRARIES_COMMON}/zlib/trees.c     ${ZLIBRARIES_COMMON}/zlib/inftrees.c  ${ZLIBRARIES_COMMON}/zlib/inffast.c
-${ZLIBRARIES_COMMON}/zlib/compress.c
+${ZLIBRARIES_DIR}/external/zlib/deflate.c   ${ZLIBRARIES_DIR}/external/zlib/inflate.c
+${ZLIBRARIES_DIR}/external/zlib/adler32.c   ${ZLIBRARIES_DIR}/external/zlib/zutil.c     ${ZLIBRARIES_DIR}/external/zlib/crc32.c
+${ZLIBRARIES_DIR}/external/zlib/trees.c     ${ZLIBRARIES_DIR}/external/zlib/inftrees.c  ${ZLIBRARIES_DIR}/external/zlib/inffast.c
+${ZLIBRARIES_DIR}/external/zlib/compress.c
 
 # libspng, vendored inside libjpeg-turbo, for lossless PNG rewrites (ZPNG). Uses the zlib above.
 ../external/libjpeg-turbo/src/spng/spng.c
@@ -156,7 +153,7 @@ if(NOT WIN32)
     list(REMOVE_ITEM GUI_FILES platforms/windows/ZWinFileDialog_Windows.cpp platforms/windows/ZPDF_Windows.cpp)
     list(APPEND ZFRAMEWORK_FILES platforms/sdl/ZPlatformStubs.cpp platforms/sdl/ZWinFileDialog_SDL.cpp platforms/sdl/ZClipboard_SDL.cpp)
     # ZUpdate checks downloads with it there (BCrypt on Windows), and loads libcurl with dlopen.
-    list(APPEND COMMON_FILES ${ZLIBRARIES_COMMON}/zhelpers/sha.h ${ZLIBRARIES_COMMON}/zhelpers/sha.cpp)
+    list(APPEND COMMON_FILES ${ZLIBRARIES_DIR}/zhelpers/sha.h ${ZLIBRARIES_DIR}/zhelpers/sha.cpp)
 endif()
 
 source_group(Common FILES ${COMMON_FILES})
@@ -177,18 +174,16 @@ target_compile_features(ZFramework PUBLIC cxx_std_20)
 
 target_include_directories(ZFramework PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
-    ${ZLIBRARIES_COMMON}
-    ${ZLIBRARIES_COMMON}/zhelpers        # zhelpers sources include each other unqualified
-    ${ZLIBRARIES_COMMON}/zhelpers/file   # ditto for the ZFile* family
-    ${ZLIBRARIES_COMMON}/zlib
-    ${ZLIBRARIES_COMMON}/json
-    ${ZLIBRARIES_COMMON}/stb
+    ${ZLIBRARIES_DIR}                 # zhelpers/, and ZZip/zlibAPI.h
+    ${ZLIBRARIES_DIR}/external
+    ${ZLIBRARIES_DIR}/zhelpers        # zhelpers sources include each other unqualified
+    ${ZLIBRARIES_DIR}/zhelpers/file   # ditto for the ZFile* family
+    ${ZLIBRARIES_DIR}/external/zlib
+    ${ZLIBRARIES_DIR}/external/json
+    ${ZLIBRARIES_DIR}/external/stb
     ${CMAKE_CURRENT_LIST_DIR}/platforms/windows
     ${CMAKE_CURRENT_LIST_DIR}/../external
 )
-
-# For "ZZip/zlibAPI.h". Not ZZip itself: it has a ZZipAPI.h of its own.
-target_include_directories(ZFramework PRIVATE ${ZLIBRARIES_COMMON}/..)
 
 # json.hpp is in the framework's headers, so the app has to agree with the library on this.
 target_compile_definitions(ZFramework PUBLIC JSON_NOEXCEPTION)

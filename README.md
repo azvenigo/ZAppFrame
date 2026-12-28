@@ -46,7 +46,7 @@ The framework covers:
 
 ## Building
 
-Clone with submodules (lunasvg and libjpeg-turbo live in external/):
+Clone with submodules (ZLibraries, lunasvg and libjpeg-turbo live in external/):
 
     git clone --recurse-submodules https://github.com/azvenigo/ZAppFrame.git
 
@@ -54,11 +54,9 @@ If you already cloned without them:
 
     git submodule update --init --recursive
 
-Building does require [ZLibraries](https://github.com/azvenigo/ZLibraries) to be at the same directory level as the project being built (ZAppFrame, or the app that has it as a submodule), or wherever `ZLIBRARIES_DIR` says.
+To build against another [ZLibraries](https://github.com/azvenigo/ZLibraries) checkout, set `ZLIBRARIES_DIR` to its path.
 
-    git clone https://github.com/azvenigo/ZLibraries.git
-
-Then configure and build (on Windows, MSVC with C++20, CMake 3.15 or later):
+Configure and build (on Windows, MSVC with C++20, CMake 3.15 or later):
 
     cmake -S . -B build
     cmake --build build --config Release
@@ -95,7 +93,7 @@ The library brings the entry point, its include paths and what it links. The app
 
 ## Third-party code
 
-- [zlib](https://zlib.net) (from ZLibraries, `Common/zlib`), zlib license
+- [zlib](https://zlib.net) (from ZLibraries, `external/zlib`), zlib license
 - [TinyXML-2](https://github.com/leethomason/tinyxml2) (CMake FetchContent, 11.0.0), zlib license
 - [mio](https://github.com/vimpunk/mio) (`external/mio`), MIT
 - [lunasvg](https://github.com/sammycage/lunasvg) (submodule) and the [plutovg](https://github.com/sammycage/plutovg) inside it, MIT
