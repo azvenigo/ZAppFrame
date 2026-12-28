@@ -162,8 +162,8 @@ if(ZFRAMEWORK_SDL)
     foreach(sub AUDIO GPU RENDER CAMERA JOYSTICK HAPTIC HIDAPI SENSOR POWER)
         set(SDL_${sub} OFF CACHE BOOL "" FORCE)
     endforeach()
-    if(APPLE)
-        set(SDL_RENDER ON CACHE BOOL "" FORCE)      # macOS has no other way to put a window surface on screen
+    if(NOT WIN32)
+        set(SDL_RENDER ON CACHE BOOL "" FORCE)      # macOS and Wayland have no other way to put a window surface on screen
     endif()
     set(SDL_X11_XSCRNSAVER OFF CACHE BOOL "" FORCE)    # screensaver inhibit; not needed, and its dev package often missing
     FetchContent_Declare(SDL3

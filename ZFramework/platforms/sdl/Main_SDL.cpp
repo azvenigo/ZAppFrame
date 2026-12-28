@@ -732,11 +732,18 @@ namespace
     {
         SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");    // a click on the other monitor's window acts, not only activates it
         SDL_SetHint(SDL_HINT_MAC_CTRL_CLICK_EMULATE_RIGHT_CLICK, "1");
+#ifdef SDL_PLATFORM_LINUX
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11,wayland");      // Wayland doesn't let an app place its windows, XWayland does
+#endif
         if (!SDL_Init(SDL_INIT_VIDEO))
         {
             ZERROR("SDL_Init failed: ", SDL_GetError());
             return false;
         }
+
+        const char* pDriver = SDL_GetCurrentVideoDriver();
+        if (pDriver && std::string(pDriver) == "x11")
+            SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");    // shared memory rather than a texture
 
         const SDL_DisplayID display = SDL_GetPrimaryDisplay();
         const float fScale = SDL_GetDisplayContentScale(display);
