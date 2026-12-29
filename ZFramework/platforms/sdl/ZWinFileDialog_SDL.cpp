@@ -145,6 +145,42 @@ namespace
         sResult = results.front();
         return true;
     }
+
+    struct Question
+    {
+        string                          sText;
+        bool                            bYes = false;
+    };
+
+    void SDLCALL Ask(void* pData)
+    {
+        Question& q = *(Question*)pData;
+        const SDL_MessageBoxButtonData buttons[] =
+        {
+            { SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Cancel" },
+            { 0, 1, "Replace" },
+        };
+        SDL_MessageBoxData box = {};
+        box.flags = SDL_MESSAGEBOX_WARNING;
+        box.window = PlatformWindow();
+        box.title = "Replace file?";
+        box.message = q.sText.c_str();
+        box.numbuttons = SDL_arraysize(buttons);
+        box.buttons = buttons;
+
+        int nButton = 0;
+        if (!SDL_ShowMessageBox(&box, &nButton))
+            SDL_Log("Message box: %s", SDL_GetError());
+        q.bYes = (nButton == 1);
+    }
+
+    // No, if it couldn't be asked.
+    bool AskReplace(const filesystem::path& file)
+    {
+        Question q;
+        q.sText = "\"" + file.filename().string() + "\" is already there. Replace it?";
+        return SDL_RunOnMainThread(Ask, &q, true) && q.bYes;
+    }
 }
 
 namespace ZWinFileDialog
@@ -197,51 +233,65 @@ namespace ZWinFileDialog
         if (nType >= types.size())
             nType = 0;
 
-        // The type offered first goes first: SDL has no way to start on another.
-        Request r;
-        r.type = SDL_FILEDIALOG_SAVEFILE;
-        AddFilter(r, types[nType].description, types[nType].pattern);
-        for (size_t i = 0; i < types.size(); i++)
-        {
-            if (i != nType)
-                AddFilter(r, types[i].description, types[i].pattern);
-        }
-
         // A location naming a file offers that name.
         const filesystem::path name = filesystem::path(sFilenameResult).filename();
-        r.sLocation = name.empty() ? sDefaultFolder : (filesystem::path(sDefaultFolder) / name).string();
+        string sLocation = name.empty() ? sDefaultFolder : (filesystem::path(sDefaultFolder) / name).string();
 
-        string sPicked;
-        if (!RunOne(r, sPicked))
-            return false;
-
-        // The name has to end in one of the picked type's extensions, as it does on Windows, or it
-        // gets the type's first. A dialog that doesn't say which type was picked means the first.
-        const size_t nFilter = (r.nFilter >= 0 && r.nFilter < (int)r.patterns.size()) ? (size_t)r.nFilter : 0;
-        const string sPattern = r.patterns[nFilter];
-        filesystem::path picked(sPicked);
-        if (sPattern != "*")
+        for (;;)
         {
-            string sHave = picked.extension().string();
-            if (!sHave.empty())
-                sHave.erase(0, 1);
-
-            bool bMatches = false;
-            size_t nStart = 0;
-            while (!bMatches && nStart <= sPattern.size())
+            // The type offered first goes first: SDL has no way to start on another.
+            Request r;
+            r.type = SDL_FILEDIALOG_SAVEFILE;
+            AddFilter(r, types[nType].description, types[nType].pattern);
+            for (size_t i = 0; i < types.size(); i++)
             {
-                size_t nEnd = sPattern.find(';', nStart);
-                if (nEnd == string::npos)
-                    nEnd = sPattern.size();
-                bMatches = SDL_strcasecmp(sPattern.substr(nStart, nEnd - nStart).c_str(), sHave.c_str()) == 0;
-                nStart = nEnd + 1;
+                if (i != nType)
+                    AddFilter(r, types[i].description, types[i].pattern);
             }
-            if (!bMatches)
-                picked.replace_extension("." + sPattern.substr(0, sPattern.find(';')));
-        }
 
-        sFilenameResult = picked.string();
-        return true;
+            r.sLocation = sLocation;
+
+            string sPicked;
+            if (!RunOne(r, sPicked))
+                return false;
+
+            // The name has to end in one of the picked type's extensions, as it does on Windows, or it
+            // gets the type's first. A dialog that doesn't say which type was picked means the first.
+            const size_t nFilter = (r.nFilter >= 0 && r.nFilter < (int)r.patterns.size()) ? (size_t)r.nFilter : 0;
+            const string sPattern = r.patterns[nFilter];
+            filesystem::path picked(sPicked);
+            if (sPattern != "*")
+            {
+                string sHave = picked.extension().string();
+                if (!sHave.empty())
+                    sHave.erase(0, 1);
+
+                bool bMatches = false;
+                size_t nStart = 0;
+                while (!bMatches && nStart <= sPattern.size())
+                {
+                    size_t nEnd = sPattern.find(';', nStart);
+                    if (nEnd == string::npos)
+                        nEnd = sPattern.size();
+                    bMatches = SDL_strcasecmp(sPattern.substr(nStart, nEnd - nStart).c_str(), sHave.c_str()) == 0;
+                    nStart = nEnd + 1;
+                }
+                if (!bMatches)
+                    picked.replace_extension("." + sPattern.substr(0, sPattern.find(';')));
+            }
+
+            // The desktop asked about replacing the name as it was picked. If that isn't the name any
+            // more, it is asked here, and a no goes back to the dialog.
+            error_code ec;
+            if (picked != filesystem::path(sPicked) && filesystem::exists(picked, ec) && !AskReplace(picked))
+            {
+                sLocation = picked.string();
+                continue;
+            }
+
+            sFilenameResult = picked.string();
+            return true;
+        }
     }
 }
 
