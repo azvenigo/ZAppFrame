@@ -51,13 +51,20 @@ The framework covers:
 
 ## What it can draw
 
-* Text in any installed font, with gradients, shadows, embossing and wrapping
+* Text in any installed font at any size, with gradients, shadows, embossing and wrapping
 * SVG, JPEG, PNG and other image files
 * Gradients, lines, circles, rounded rectangles, blur, alpha blending
 * Shaded and textured polygons. Any ZBuffer can be a texture
 * Lit spheres
 * Anything else that can be worked out as pixels. A ZBuffer is a plain array of them
-* Controls: buttons, sliders, check boxes, text entry, pop-up panels and dialogs
+* Rich text pages from a small subset of markdown, with pictures, tables and links
+* Controls: list boxes, drop-downs, buttons, sliders, switches, check boxes, text entry, pop-up panels and dialogs
+
+Two of the Showcase windows at actual size:
+
+![Fonts window](examples/images/fonts.png)
+
+![Controls window](examples/images/controls.png)
 
 ## Platforms
 
@@ -72,7 +79,7 @@ The one visible difference is fonts. Windows draws them with GDI, and Linux and 
 Measured on a 16 core Ryzen 9 7950X, Windows 11, at 3840x2160. The GPU isn't used for drawing.
 
 * HelloWorld with nothing moving: no measurable CPU time over 10 seconds
-* Showcase, full screen with five windows animating at 60 fps: about 2 of the 16 cores
+* Showcase, full screen with five windows animating at 60 fps: about 1.7 of the 16 cores
 * Putting the windows together for a full 4K frame: 2.0 ms. Copying that to the screen: 3.3 ms
 * Copying a 32x32 change to the screen: 0.009 ms, which is why only the parts that changed are sent
 * HelloWorld.exe is 4.7 MB, with nothing to install beside it

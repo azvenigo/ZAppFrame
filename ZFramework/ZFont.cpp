@@ -2131,6 +2131,25 @@ bool ZFontSystem::SetDefaultFont(const ZFontParams& params)
     return true;
 }
 
+std::vector<string> ZFontSystem::Facenames()
+{
+    std::vector<string> names;
+#ifdef ZFONT_GDI
+    const std::lock_guard<std::recursive_mutex> lock(mFontMapMutex);
+    if (gWindowsFontFacenames.empty())
+        Init();
+    for (const string& sName : gWindowsFontFacenames)
+    {
+        if (sName[0] != '@')     // the same face again, turned for vertical text
+            names.push_back(sName.c_str());
+    }
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+#else
+    names = InstalledFaces().Families();
+#endif
+    return names;
+}
+
 size_t ZFontSystem::GetFontCount()
 {
     size_t count = 0;

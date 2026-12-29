@@ -3,7 +3,12 @@
 
 #include "App.h"
 #include "ZMainWin.h"
-#include "ZWinControlPanel.h"
+#include "ZWinBtn.h"
+#include "ZWinList.h"
+#include "ZWinRichDoc.h"
+#include "ZWinSlider.h"
+#include "ZWinText.h"
+#include "ZFont.h"
 #include "ZGUIStyle.h"
 #include "ZMessageSystem.h"
 #include "ZRasterizer.h"
@@ -14,6 +19,9 @@
 #include "zhelpers/ZColor.h"
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+#include <iterator>
+#include <mutex>
 #include <vector>
 
 using namespace std;
@@ -23,7 +31,7 @@ const char* gpAppName = "ZAppFrameShowcase";
 const double kPi = 3.14159265358979;
 const int64_t kFrameMS = 16;
 
-// What the control panel changes
+// What the controls change
 static bool     gbAnimate = true;
 static int64_t  gnSpeed = 100;      // percent
 static int64_t  gnLines = 260;      // how many the line drawing keeps on screen
@@ -92,7 +100,7 @@ public:
         mfDrawMS = mfDrawMS == 0 ? fMS : mfDrawMS * 0.95 + fMS * 0.05;
 
         ZGUI::Style style(gStyleImageCaption);
-        style.fp.nScalePoints = 650;
+        style.fp.nScalePoints = max<int64_t>(650, (13 * 1000 + gM - 1) / gM);      // at least 13 pixels, on a small display
         style.pos = ZGUI::LB;
         style.pad.h = style.pad.v = (int32_t)gSpacer * 2;
         style.Font()->DrawTextParagraph(mpSurface.get(), msCaption, mAreaLocal, &style);
@@ -219,37 +227,6 @@ private:
     vector<float>   mSums;
     int64_t         mnW = 0, mnH = 0;
     int64_t         mnHead = 0, mnTail = 0;
-};
-
-
-class TextTile : public Tile
-{
-public:
-    TextTile(const ZRect& rCells) : Tile("Text", rCells, false) {}
-
-    void Draw(ZBuffer* pDest, double) override
-    {
-        uint32_t background[4] = { 0xff30343c, 0xff30343c, 0xff181a1e, 0xff181a1e };
-        pDest->FillGradient(background);
-
-        DrawLine(pDest, "Gradient", 0.06, 0.30, 0.24, ZGUI::ZTextLook(ZGUI::ZTextLook::kNormal, 0xffffe070, 0xffff5030));
-        DrawLine(pDest, "Shadowed", 0.30, 0.50, 0.18, ZGUI::ZTextLook(ZGUI::ZTextLook::kShadowed, 0xffffffff, 0xff70c0ff));
-        DrawLine(pDest, "Embossed", 0.50, 0.68, 0.18, ZGUI::ZTextLook(ZGUI::ZTextLook::kEmbossed, 0xff50545c, 0xff50545c));
-        DrawLine(pDest, "and small, wrapped to fit whatever rectangle it is given", 0.68, 0.88, 0.065, ZGUI::ZTextLook(ZGUI::ZTextLook::kNormal, 0xffc0c0c0, 0xffc0c0c0));
-    }
-
-private:
-    // Sizes are fractions of the window's height.
-    void DrawLine(ZBuffer* pDest, const string& sText, double fTop, double fBottom, double fSize, const ZGUI::ZTextLook& look)
-    {
-        const int64_t h = mAreaLocal.Height();
-        ZGUI::Style style(gStyleCaption);
-        style.fp.nScalePoints = (int64_t)(fSize * h * 1000 / gM);
-        style.look = look;
-        style.pos = ZGUI::C;
-        style.wrap = true;
-        style.Font()->DrawTextParagraph(pDest, sText, ZRect(gM, (int64_t)(fTop * h), mAreaLocal.Width() - gM, (int64_t)(fBottom * h)), &style);
-    }
 };
 
 
@@ -515,7 +492,517 @@ private:
 };
 
 
-// Lays the tiles out, and again whenever the app's window changes size.
+// The text the Fonts window draws, set by the controls on their thread and read by the window on its own.
+struct TextSettings
+{
+    string  sText = "ZAppFrame";
+    string  sFacename;
+    int64_t nLook = 1;          // kTextLooks
+    int64_t nSize = 20;         // twentieths of the largest that fits
+    bool    bBold = false;
+    bool    bItalic = false;
+};
+
+static mutex        gTextMutex;
+static TextSettings gText;
+
+const char* kTextLooks[] = { "Plain", "Gradient", "Shadowed", "Embossed" };
+
+
+// One line as large as fits, then the same typeface at one size after another down to 8 pixels.
+class FontsTile : public Tile
+{
+public:
+    FontsTile(const ZRect& rCells) : Tile("", rCells, false) { msWinName = "fonts"; }
+
+    void Draw(ZBuffer* pDest, double) override
+    {
+        TextSettings text;
+        {
+            const lock_guard<mutex> lock(gTextMutex);
+            text = gText;
+        }
+
+        const uint32_t nBack = gAppPalette.Get(ZGUI::kRoleSurfaceSunken), nInk = gAppPalette.Get(ZGUI::kRoleText);
+        const uint32_t nSubtle = gAppPalette.Get(ZGUI::kRoleTextSubtle), nAccent = gAppPalette.Get(ZGUI::kRoleAccent);
+        pDest->Fill(nBack);
+
+        const int64_t w = mAreaLocal.Width(), h = mAreaLocal.Height(), nEdge = gSpacer * 3;
+        const ZRect rLarge(nEdge, nEdge, w - nEdge, h * 2 / 5);
+
+        ZGUI::Style style(gStyleGeneralText);
+        style.fp.sFacename = text.sFacename;
+        style.fp.nWeight = text.bBold ? 700 : 400;
+        style.fp.bItalic = text.bItalic;
+        style.wrap = false;
+
+        // The large line
+        ZGUI::Style large(style);
+        large.pos = ZGUI::C;
+        if (text.nLook == 0)
+            large.look = ZGUI::ZTextLook(ZGUI::ZTextLook::kNormal, nInk, nInk);
+        else if (text.nLook == 1)
+            large.look = ZGUI::ZTextLook(ZGUI::ZTextLook::kNormal, nInk, nAccent);
+        else if (text.nLook == 2)
+            large.look = ZGUI::ZTextLook(ZGUI::ZTextLook::kShadowed, nInk, nAccent);
+        else
+            large.look = ZGUI::ZTextLook(ZGUI::ZTextLook::kEmbossed, nBack, nBack);
+        if (!text.sText.empty())
+        {
+            // Text is as good as in proportion to its size, so measuring it at one gives the size that fits.
+            large.fp.nScalePoints = PixelsToScale(100);
+            const int64_t nWidth = max<int64_t>(1, large.Font()->StringWidth(text.sText));
+            const int64_t nFits = min(rLarge.Height(), 97 * rLarge.Width() / nWidth);
+            large.fp.nScalePoints = PixelsToScale(max<int64_t>(8, nFits * text.nSize / 20));
+            large.Font()->DrawTextParagraph(pDest, text.sText, rLarge, &large);
+        }
+
+        // The sizes, starting with the largest that leaves room for the rest
+        const int64_t kSizes[] = { 160, 128, 100, 80, 64, 50, 40, 32, 26, 21, 18, 16, 14, 13, 12, 11, 10, 9, 8 };
+        const size_t nSizes = size(kSizes);
+        const int64_t nTop = rLarge.bottom + nEdge, nBottom = h - nEdge;
+        int64_t nTotal = 0;
+        size_t nFirst = nSizes;
+        while (nFirst > 0 && nTotal + LineHeight(kSizes[nFirst - 1]) <= nBottom - nTop)
+            nTotal += LineHeight(kSizes[--nFirst]);
+
+        ZGUI::Style label(gStyleGeneralText);
+        label.fp = ZGUI::TextFont(ZGUI::kTextMicro, gStyleGeneralText.fp.sFacename, 400);
+        label.look.SetCol(nSubtle);
+        const int64_t nTextLeft = nEdge + label.Font()->StringWidth("000") + nEdge;
+
+        style.look.SetCol(nInk);
+        int64_t y = nTop + (nBottom - nTop - nTotal) / 2;
+        for (size_t i = nFirst; i < nSizes; i++)
+        {
+            const int64_t nLine = LineHeight(kSizes[i]);
+            style.fp.nScalePoints = PixelsToScale(kSizes[i]);
+            tZFontPtr pFont = style.Font();
+            const string sLine(WordsThatFit(pFont, w - nEdge - nTextLeft));
+            pFont->DrawText(pDest, sLine, pFont->Arrange(ZRect(nTextLeft, y, w - nEdge, y + nLine), sLine, ZGUI::LC), &style.look);
+
+            // Skipped where the lines are closer together than the numbers are tall
+            if (nLine >= label.fp.Height() || (nSizes - i) % 3 == 1)
+                label.Font()->DrawText(pDest, to_string(kSizes[i]), label.Font()->Arrange(ZRect(nEdge, y, nTextLeft - nEdge, y + nLine), to_string(kSizes[i]), ZGUI::RC), &label.look);
+            y += nLine;
+        }
+    }
+
+private:
+    static int64_t LineHeight(int64_t nPixels) { return nPixels + max<int64_t>(3, nPixels / 6); }
+
+    // Font sizes are in thousandths of gM, which follows the size of the display.
+    static int64_t PixelsToScale(int64_t nPixels) { return (nPixels * 1000 + gM - 1) / gM; }
+
+    static string WordsThatFit(tZFontPtr pFont, int64_t nWidth)
+    {
+        const string sAll("The quick brown fox jumps over the lazy dog. 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz !?&@#$%()[]{}");
+        size_t nEnd = sAll.length();
+        while (nEnd != string::npos && nEnd > 0 && pFont->StringWidth(sAll.substr(0, nEnd)) > nWidth)
+            nEnd = sAll.rfind(' ', nEnd - 1);
+        return nEnd == string::npos ? "" : sAll.substr(0, nEnd);
+    }
+};
+
+
+const char* kDocStart = R"(# Rich text
+This window is a ZWinRichDoc. It takes text in a small subset of markdown and lays it out to the width it has. Resize the app and it wraps again.
+
+It has **bold**, *italic*, keys like `Ctrl+C`, pictures, tables and links.
+
+![Landscape](res/landscape.svg =x110)
+
+## Pages
+- [Windows and threads](#windows)
+- [Drawing](#drawing)
+- [What a page can have in it](#markdown)
+
+> Click a window to fill the app with it, and again to put it back.
+
+## In this app
+| Window | What it shows |
+|---|---|
+| Fonts | One typeface from large to 8 pixels |
+| Controls | List box, drop-downs, sliders, switches, text entry, buttons |
+| Lines | Sums kept as floats, turned into pixels each frame |
+| Spheres | Lit spheres |
+| Cube | Polygons with a texture |
+| Pixels | A Julia set, worked out per pixel |
+)";
+
+const char* kDocWindows = R"([< Rich text](#start)
+
+# Windows and threads
+Every control and every square here is a ZWin. Each has its own thread, its own message queue and its own buffer of pixels.
+
+1. A message arrives and wakes the window's thread.
+2. If that changes how it looks, it marks itself invalid.
+3. It paints into its own buffer.
+4. The main thread copies what changed, and is visible, to the screen.
+
+A window with nothing to do sleeps, and uses no CPU time.
+
+## Messages
+Messages are text, so any window can send one to any other by name. The button marked Quit is given this one:
+
+`{quit_app_confirmed}`
+
+Next: [Drawing](#drawing)
+)";
+
+const char* kDocDrawing = R"([< Rich text](#start)
+
+# Drawing
+A ZBuffer is a plain array of 32 bit pixels. All drawing is done by the CPU into one of those.
+
+- Text in any installed font
+- SVG, JPEG and PNG
+- Lines, circles, rounded rectangles and gradients
+- Polygons, flat, shaded or textured
+- Blur, alpha blending and scaling
+
+## Fonts
+| Platform | Drawn with |
+|---|---|
+| Windows | GDI |
+| Linux | stb_truetype |
+| macOS | stb_truetype |
+
+Next: [What a page can have in it](#markdown)
+)";
+
+const char* kDocMarkdown = R"([< Rich text](#start)
+
+# What a page can have in it
+# Heading 1
+## Heading 2
+### Heading 3
+A paragraph with **bold**, *italic*, a key `Esc` and a [link](#start).
+
+- A list
+- of items
+
+1. A numbered
+2. list
+
+> A callout
+
+---
+
+| Left | Right |
+|---|---|
+| A table | with a header |
+
+A link goes to another page, or sends a message to the app. [This one](show_app_palette) opens the color palette.
+)";
+
+class DocWin : public ZWinRichDoc
+{
+public:
+    DocWin()
+    {
+        msWinName = "richtext";
+        mnInset = gSpacer * 3;
+        AddPage("start", kDocStart);
+        AddPage("windows", kDocWindows);
+        AddPage("drawing", kDocDrawing);
+        AddPage("markdown", kDocMarkdown);
+    }
+
+    void SetArea(const ZRect& rArea) override
+    {
+        SizeText(rArea.Width());
+        ZWinRichDoc::SetArea(rArea);
+    }
+
+    // The document keeps the looks it is given, so it is given them again when the theme changes.
+    void ComputeLooks() override
+    {
+        SizeText(mAreaLocal.Width());
+        ZWinRichDoc::ComputeLooks();
+    }
+
+    bool OnMouseDownL(int64_t x, int64_t y) override
+    {
+        if (!ZWinRichDoc::OnMouseDownL(x, y))       // not on a link
+            gMessageSystem.Post(ZMessage("{expand;target=grid;tile=" + msWinName + "}"));
+        return true;
+    }
+
+private:
+    void SizeText(int64_t nWidth)
+    {
+        Looks looks(DefaultLooks());
+        const string sFace(looks.body.fp.sFacename);
+        const int64_t nBody = clamp<int64_t>(nWidth / 26, 14, max<int64_t>(14, gM * 6 / 5)) * 1000 / gM;
+        looks.body.fp = ZFontParams(sFace, nBody);
+        looks.h3.fp = ZFontParams(sFace, nBody, 700);
+        looks.h2.fp = ZFontParams(sFace, nBody * 5 / 4, 700);
+        looks.h1.fp = ZFontParams(sFace, nBody * 3 / 2, 700);
+        SetLooks(looks);
+    }
+};
+
+
+// The controls, and what they change: the Fonts window, the animations and the theme.
+class ControlsWin : public ZWin
+{
+public:
+    ControlsWin()
+    {
+        msWinName = "controls";
+        mbAcceptsCursorMessages = true;
+        mIdleSleepMS = 1000;
+    }
+
+    bool Init() override
+    {
+        if (!ZWin::Init())
+            return false;
+
+        // Typefaces, each shown in itself. The ones that are all symbols couldn't be read.
+        tListItems faces;
+        for (const string& sName : gpFontSystem->Facenames())
+        {
+            bool bSymbols = sName[0] == '.';
+            for (const char* pWord : { "Symbol", "dings", "Icons", "Emoji", "Marlett", "MDL2", "MT Extra", "Outlook", "Specialty", "Dingbats", "D050000L" })
+                bSymbols |= sName.find(pWord) != string::npos;
+            if (!bSymbols)
+                faces.push_back(ZListItem(sName, sName));
+        }
+        for (const char* pName : { "Georgia", "Gelasio", "DejaVu Serif", "Times New Roman" })
+        {
+            for (size_t i = 0; i < faces.size() && mnFace < 0; i++)
+            {
+                if (faces[i].sText == pName)
+                    mnFace = i;
+            }
+        }
+        mnFace = max<int64_t>(mnFace, 0);
+        mFaces = faces;
+
+        mpFaces = new ZWinList(&mnFace);
+        mpFaces->SetItems(faces);
+        mpFaces->msOnChangeMessage = "{text_changed;target=controls}";
+
+        mpText = new ZWinTextEdit(&mText.sText);
+        mpText->mnCharacterLimit = 60;
+        mpText->msOnChangeMessage = "{text_changed;target=controls}";
+
+        mpLook = new ZWinDropDown(&mText.nLook);
+        mpLook->SetItems(tListItems(begin(kTextLooks), end(kTextLooks)));
+        mpLook->msOnChangeMessage = "{text_changed;target=controls}";
+
+        tListItems schemes;
+        for (const ZGUI::NamedScheme& scheme : ZGUI::GetSchemes())
+            schemes.push_back(ZListItem(scheme.name));
+        mnScheme = ZGUI::FindSchemeIndex(gAppPalette.mColorMap);
+        mpScheme = new ZWinDropDown(&mnScheme);
+        mpScheme->SetItems(schemes);
+        mpScheme->msOnChangeMessage = "{scheme_changed;target=controls}";
+
+        mpSize = Slider(&mText.nSize, 4, 20, "{text_changed;target=controls}");
+        mpSpeed = Slider(&gnSpeed, 0, 300, "");
+        mpLines = Slider(&gnLines, 20, 800, "");
+        mpBold = Switch(&mText.bBold, "{text_changed;target=controls}");
+        mpItalic = Switch(&mText.bItalic, "{text_changed;target=controls}");
+        mpAnimate = Switch(&gbAnimate, "");
+        mpColors = Button("Colors...", "{show_app_palette}");
+        mpFullScreen = Button("Full screen", "{toggle_fullscreen}");
+        mpQuit = Button("Quit", "{quit_app_confirmed}");
+
+        Layout();
+        for (ZWin* pWin : initializer_list<ZWin*>{ mpFaces, mpText, mpLook, mpSize, mpBold, mpItalic, mpScheme, mpSpeed, mpLines, mpAnimate, mpColors, mpFullScreen, mpQuit })
+            ChildAdd(pWin);
+        ShareText();
+        return true;
+    }
+
+    void SetArea(const ZRect& rArea) override
+    {
+        ZWin::SetArea(rArea);
+        if (mpFaces)
+            Layout();
+    }
+
+    void ComputeLooks() override
+    {
+        mnScheme = ZGUI::FindSchemeIndex(gAppPalette.mColorMap);
+        if (mpFaces)
+            Layout();
+        ZWin::ComputeLooks();
+        gMessageSystem.Post("{invalidate;target=fonts}");
+    }
+
+    bool HandleMessage(const ZMessage& message) override
+    {
+        if (message.GetType() == "text_changed")
+        {
+            ShareText();
+            return true;
+        }
+        if (message.GetType() == "scheme_changed")
+        {
+            ZGUI::ApplyScheme(gAppPalette.mColorMap, ZGUI::GetSchemes()[mnScheme]);
+            gMessageSystem.Post("{theme_changed}");
+            return true;
+        }
+        return ZWin::HandleMessage(message);
+    }
+
+    bool Paint() override
+    {
+        if (!PrePaintCheck())
+            return false;
+        const lock_guard<recursive_mutex> lock(mpSurface->GetMutex());
+        mpSurface->Fill(gAppPalette.Get(ZGUI::kRoleSurfaceSunken));
+        for (const Label& label : mLabels)
+            mLabelStyle.Font()->DrawText(mpSurface.get(), label.sText, mLabelStyle.Font()->Arrange(label.r, label.sText, ZGUI::LC), &mLabelStyle.look);
+        return ZWin::Paint();
+    }
+
+private:
+    struct Label
+    {
+        string  sText;
+        ZRect   r;
+    };
+
+    static ZWinSlider* Slider(int64_t* pnValue, int64_t nMin, int64_t nMax, const string& sMessage)
+    {
+        ZWinSlider* pSlider = new ZWinSlider(pnValue);
+        pSlider->SetSliderRange(nMin, nMax);
+        pSlider->mbSlot = true;
+        pSlider->mBehavior |= ZWinSlider::kPostOnMove;
+        pSlider->SetSliderSetMessage(sMessage);
+        return pSlider;
+    }
+
+    static ZWinCheck* Switch(bool* pbValue, const string& sMessage)
+    {
+        ZWinCheck* pCheck = new ZWinCheck(pbValue);
+        pCheck->mbSwitch = true;
+        pCheck->msButtonMessage = pCheck->msUncheckMessage = sMessage;
+        return pCheck;
+    }
+
+    static ZWinBtn* Button(const string& sCaption, const string& sMessage)
+    {
+        ZWinBtn* pBtn = new ZWinBtn();
+        pBtn->mCaption.sText = sCaption;
+        pBtn->msButtonMessage = sMessage;
+        return pBtn;
+    }
+
+    void ShareText()
+    {
+        mText.sFacename = mnFace < (int64_t)mFaces.size() ? mFaces[mnFace].sText : "";
+        {
+            const lock_guard<mutex> lock(gTextMutex);
+            gText = mText;
+        }
+        gMessageSystem.Post("{invalidate;target=fonts}");
+    }
+
+    // The typefaces on the left, and on the right a column of labeled rows. The rows are sized by the
+    // text in them, and by the window only when there isn't room for that.
+    void Layout()
+    {
+        const int64_t kRows = 10;
+        const int64_t nEdge = gSpacer * 2, w = mAreaLocal.Width(), h = mAreaLocal.Height();
+        const int64_t nRow = min((h - nEdge * 2) / kRows, ZGUI::TextHeight(ZGUI::kTextBody) * 9 / 4);
+        const int64_t nControl = nRow * 4 / 5;
+
+        mLabelStyle = gStyleGeneralText;
+        mLabelStyle.fp = ZGUI::TextFont(ZGUI::kTextBody, gStyleGeneralText.fp.sFacename);
+        mLabelStyle.fp.nScalePoints = min(mLabelStyle.fp.nScalePoints, nControl * 2 / 3 * 1000 / gM);
+        mLabelStyle.look.SetCol(gAppPalette.Get(ZGUI::kRoleText));
+        mLabelStyle.wrap = false;
+        mpFaces->SetStyle(mLabelStyle);
+        mpLook->SetStyle(mLabelStyle);
+        mpScheme->SetStyle(mLabelStyle);
+
+        ZGUI::Style edit(mLabelStyle);
+        edit.pos = ZGUI::LC;
+        edit.pad = ZGUI::Padding((int32_t)nControl / 4, 0);
+        edit.bgCol = gAppPalette.Get(ZGUI::kRoleSurfaceWell);
+        mpText->SetStyle(edit);
+
+        ZGUI::Style caption(mLabelStyle);
+        caption.pos = ZGUI::C;
+        for (ZWinBtn* pBtn : { mpColors, mpFullScreen, mpQuit })
+            pBtn->SetCaptionStyle(caption);
+
+        const int64_t nMiddle = w * 2 / 5;
+        mpFaces->SetArea(ZRect(nEdge, nEdge, nMiddle - nEdge, h - nEdge));
+
+        const int64_t nLeft = nMiddle + nEdge, nRight = w - nEdge;
+        const int64_t nLabelW = mLabelStyle.Font()->StringWidth("Animate") + nEdge * 2;
+        mLabels.clear();
+        int64_t y = nEdge;
+        auto Row = [&](const char* pLabel, ZWin* pWin, int64_t nGap = 0)
+        {
+            y += nGap;
+            mLabels.push_back({ pLabel, ZRect(nLeft, y, nLeft + nLabelW, y + nControl) });
+            pWin->SetArea(ZRect(nLeft + nLabelW, y, nRight, y + nControl));
+            y += nRow;
+        };
+        Row("Text", mpText);
+        Row("Look", mpLook);
+        Row("Size", mpSize);
+
+        // Two switches share a row
+        const int64_t nHalf = (nRight - nLeft - nEdge * 2) / 2;
+        const int64_t nSwitchW = nControl * 4 / 3;
+        mLabels.push_back({ "Bold", ZRect(nLeft, y, nLeft + nLabelW, y + nControl) });
+        mpBold->SetArea(ZRect(nLeft + nLabelW, y, nLeft + nLabelW + nSwitchW, y + nControl));
+        const int64_t nItalic = max(nLeft + nHalf + nEdge * 2, nLeft + nLabelW + nSwitchW + nEdge * 2);
+        mLabels.push_back({ "Italic", ZRect(nItalic, y, nItalic + nLabelW, y + nControl) });
+        mpItalic->SetArea(ZRect(nItalic + nLabelW, y, nItalic + nLabelW + nSwitchW, y + nControl));
+        y += nRow;
+
+        // What is left over goes between the groups
+        const int64_t nGap = max<int64_t>(0, (h - nEdge * 2 - nRow * kRows) / 2);
+        Row("Theme", mpScheme, nGap);
+        Row("Speed", mpSpeed);
+        Row("Lines", mpLines);
+        mLabels.push_back({ "Animate", ZRect(nLeft, y, nLeft + nLabelW, y + nControl) });
+        mpAnimate->SetArea(ZRect(nLeft + nLabelW, y, nLeft + nLabelW + nSwitchW, y + nControl));
+
+        const int64_t nButtonW = (nRight - nLeft - nEdge * 2) / 3;
+        int64_t x = nLeft;
+        for (ZWinBtn* pBtn : { mpColors, mpFullScreen, mpQuit })
+        {
+            pBtn->SetArea(ZRect(x, h - nEdge - nControl, x + nButtonW, h - nEdge));
+            x += nButtonW + nEdge;
+        }
+        Invalidate();
+    }
+
+    TextSettings    mText;
+    tListItems      mFaces;
+    int64_t         mnFace = -1;
+    int64_t         mnScheme = -1;
+
+    vector<Label>   mLabels;
+    ZGUI::Style     mLabelStyle;
+    ZWinList*       mpFaces = nullptr;
+    ZWinTextEdit*   mpText = nullptr;
+    ZWinDropDown*   mpLook = nullptr;
+    ZWinDropDown*   mpScheme = nullptr;
+    ZWinSlider*     mpSize = nullptr;
+    ZWinSlider*     mpSpeed = nullptr;
+    ZWinSlider*     mpLines = nullptr;
+    ZWinCheck*      mpBold = nullptr;
+    ZWinCheck*      mpItalic = nullptr;
+    ZWinCheck*      mpAnimate = nullptr;
+    ZWinBtn*        mpColors = nullptr;
+    ZWinBtn*        mpFullScreen = nullptr;
+    ZWinBtn*        mpQuit = nullptr;
+};
+
+
+// Lays the windows out, and again whenever the app's window changes size.
 class GridWin : public ZWin
 {
 public:
@@ -531,16 +1018,16 @@ public:
         if (!ZWin::Init())
             return false;
 
-        AddTile(new LinesTile(ZRect(0, 0, 2, 2)));
-        AddTile(new SVGTile(ZRect(2, 0, 3, 1)));
-        AddTile(new SpheresTile(ZRect(3, 0, 4, 1)));
-        AddTile(new CubeTile(ZRect(2, 1, 3, 2)));
-        AddTile(new PolygonsTile(ZRect(3, 1, 4, 2)));
-        AddTile(new FractalTile(ZRect(1, 2, 2, 3)));
-        AddTile(new TextTile(ZRect(2, 2, 3, 3)));
-        AddTile(new ShapesTile(ZRect(3, 2, 4, 3)));
-
-        MakeControls();
+        Add(new DocWin(), ZRect(0, 0, 1, 2));
+        Add(new FontsTile(ZRect(1, 0, 3, 2)));
+        Add(new ControlsWin(), ZRect(3, 0, 5, 1));
+        Add(new LinesTile(ZRect(3, 1, 4, 2)));
+        Add(new SpheresTile(ZRect(4, 1, 5, 2)));
+        Add(new SVGTile(ZRect(0, 2, 1, 3)));
+        Add(new CubeTile(ZRect(1, 2, 2, 3)));
+        Add(new PolygonsTile(ZRect(2, 2, 3, 3)));
+        Add(new FractalTile(ZRect(3, 2, 4, 3)));
+        Add(new ShapesTile(ZRect(4, 2, 5, 3)));
         return true;
     }
 
@@ -572,64 +1059,49 @@ public:
     }
 
 private:
-    void AddTile(Tile* pTile)
+    struct Cell
     {
-        pTile->SetArea(CellArea(pTile->mrCells));
-        ChildAdd(pTile);
-        mTiles.push_back(pTile);
+        ZWin*   pWin;
+        ZRect   rCells;
+    };
+
+    void Add(ZWin* pWin, const ZRect& rCells)
+    {
+        pWin->SetArea(CellArea(rCells));
+        ChildAdd(pWin);
+        mCells.push_back({ pWin, rCells });
     }
 
-    // The grid is 4 by 3.
+    void Add(Tile* pTile) { Add(pTile, pTile->mrCells); }
+
+    // The grid is 5 by 3.
     ZRect CellArea(const ZRect& rCells)
     {
         const int64_t w = mAreaLocal.Width() - gSpacer, h = mAreaLocal.Height() - gSpacer;
-        return ZRect(rCells.left * w / 4 + gSpacer, rCells.top * h / 3 + gSpacer, rCells.right * w / 4, rCells.bottom * h / 3);
+        return ZRect(rCells.left * w / 5 + gSpacer, rCells.top * h / 3 + gSpacer, rCells.right * w / 5, rCells.bottom * h / 3);
     }
 
     void Layout()
     {
-        for (Tile* pTile : mTiles)
+        for (const Cell& cell : mCells)
         {
-            const bool bExpanded = pTile->msWinName == msExpanded;
-            pTile->SetArea(bExpanded ? mAreaLocal : CellArea(pTile->mrCells));
-            pTile->SetVisible(bExpanded || msExpanded.empty());
-            pTile->Invalidate();
-        }
-        if (mpControls)
-        {
-            const ZRect rCell(CellArea(ZRect(0, 2, 1, 3)));
-            mpControls->MoveTo(rCell.left, rCell.top);
-            mpControls->SetVisible(msExpanded.empty());
+            const bool bExpanded = cell.pWin->msWinName == msExpanded;
+            cell.pWin->SetArea(bExpanded ? mAreaLocal : CellArea(cell.rCells));
+            cell.pWin->SetVisible(bExpanded || msExpanded.empty());
+            cell.pWin->Invalidate();
         }
         Invalidate();
     }
 
-    void MakeControls()
-    {
-        const ZRect rCell(CellArea(ZRect(0, 2, 1, 3)));
-        gnControlPanelEdge = gSpacer * 2;
-        gnControlPanelButtonHeight = (rCell.Height() - gnControlPanelEdge * 2) / 7;
-
-        mpControls = new ZWinControlPanel();
-        mpControls->SetArea(rCell);
-        mpControls->Init();
-        mpControls->Caption("speed", "Speed");
-        mpControls->Slider("speed", &gnSpeed, 0, 300, 1, 0.15, "", true);
-        mpControls->Caption("lines", "Lines");
-        mpControls->Slider("lines", &gnLines, 20, 800, 1, 0.15, "", true);
-        mpControls->Toggle("animate", &gbAnimate, "Animate");
-        mpControls->Button("fullscreen", "Full screen", "{toggle_fullscreen}");
-        mpControls->Button("quit", "Quit", "{quit_app_confirmed}");
-        ChildAdd(mpControls);
-    }
-
-    vector<Tile*>       mTiles;
-    ZWinControlPanel*   mpControls = nullptr;
-    string              msExpanded;     // name of the tile filling the window, or empty
+    vector<Cell>    mCells;
+    string          msExpanded;     // name of the window filling the app, or empty
 };
 
 void CreateWindows()
 {
+    // Fonts are otherwise saved to disk complete, which is quicker the next time but not when trying one after another.
+    gpFontSystem->SetCaching(false);
+
     GridWin* pGrid = new GridWin();
     pGrid->SetArea(grFullArea);
     gpMainWin->ChildAdd(pGrid);

@@ -142,7 +142,7 @@ public:
         else if (nWeight > rhs.nWeight)
             return false;
 
-        return false;
+        return bItalic < rhs.bItalic;
     }
 
     bool operator == (const ZFontParams& rhs) const
@@ -335,6 +335,7 @@ public:
     tZFontPtr   CreateFont(ZFontParams params);
 
     size_t          GetFontCount();
+    std::vector<std::string> Facenames();       // what is installed, sorted
 
     bool            SetDefaultFont(const ZFontParams& params);
     ZFontParams&    GetDefaultFontParam() { return mpDefault->GetFontParams(); }
@@ -345,6 +346,7 @@ public:
 
     // Cache
     bool            SetCacheFolder(const std::string& sFolderPath); // returns false if folder doesn't exist
+    void            SetCaching(bool bEnable) { mbCachingEnabled = bEnable; }    // fonts saved to and read from that folder
     bool            IsCached(const ZFontParams& params);
     std::string     FontCacheFilename(const ZFontParams& params);   // name to store for a given set of parameters (including folder)
 

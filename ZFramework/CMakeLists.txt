@@ -92,6 +92,7 @@ ZWinPanel.h           ZWinPanel.cpp
 ZWinSlider.h          ZWinSlider.cpp
 ZWinControlPanel.h    ZWinControlPanel.cpp
 ZWinText.h            ZWinText.cpp
+ZWinList.h            ZWinList.cpp
 ZWinFileDialog.h      platforms/windows/ZWinFileDialog_Windows.cpp
 ZWinPaletteDialog.h   ZWinPaletteDialog.cpp
 
