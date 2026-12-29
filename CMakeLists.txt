@@ -175,3 +175,8 @@ endif()
 
 add_subdirectory(ZFramework)
 ################################################################################
+
+# Only when this repo is built by itself; an app that has it as a submodule gets just the library.
+if(ZAPPFRAME_TOP_LEVEL)
+    add_subdirectory(examples)
+endif()

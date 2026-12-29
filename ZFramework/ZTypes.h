@@ -222,8 +222,8 @@ public:
     }
     tUVVertex(T _x, T _y, T _u, T _v) : tPoint<T>(_x, _y)
     {
-        u = u;
-        v = v;
+        u = _u;
+        v = _v;
     }
     tUVVertex(const tUVVertex& rhs) : tPoint<T>(rhs.x, rhs.y)
     {

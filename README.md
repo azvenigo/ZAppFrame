@@ -4,6 +4,12 @@ The framework uses threading (almost to an extreme) where every gui element (aka
 
 The system determines visibility lists and in combination with dirty rect system, renders only portions of the screen that have changed.
 
+Windows, Linux and macOS are all built from the same source.
+
+![The Showcase example](examples/images/showcase.png)
+
+This is [examples/Showcase](examples/Showcase). Every square is its own window with its own thread, and everything in it is drawn by the CPU.
+
 # Framework Design and Philosophy
 At a high level the idea is not to do computation that doesn't need to be done. If a window hasn't changed, don't spend time repainting it.
 So rather than spend time doing micro optimization on getting some image processing sped up, determine if the processing needs to be done at all.
@@ -43,6 +49,35 @@ The framework covers:
 * Compression
 * Debugging, Logging, Timing
 
+## What it can draw
+
+* Text in any installed font, with gradients, shadows, embossing and wrapping
+* SVG, JPEG, PNG and other image files
+* Gradients, lines, circles, rounded rectangles, blur, alpha blending
+* Shaded and textured polygons. Any ZBuffer can be a texture
+* Lit spheres
+* Anything else that can be worked out as pixels. A ZBuffer is a plain array of them
+* Controls: buttons, sliders, check boxes, text entry, pop-up panels and dialogs
+
+## Platforms
+
+SDL3 provides the window, the input and the final copy to the screen on every platform. Everything above that (windows, messages, drawing, controls) is the same code everywhere. An app has no platform code of its own unless it wants some. The two examples have none.
+
+The one visible difference is fonts. Windows draws them with GDI, and Linux and macOS with stb_truetype, using whatever fonts are installed. Here is the same Showcase on Linux:
+
+![Showcase on Linux](examples/images/showcase-linux.png)
+
+## Performance
+
+Measured on a 16 core Ryzen 9 7950X, Windows 11, at 3840x2160. The GPU isn't used for drawing.
+
+* HelloWorld with nothing moving: no measurable CPU time over 10 seconds
+* Showcase, full screen with five windows animating at 60 fps: about 2 of the 16 cores
+* Putting the windows together for a full 4K frame: 2.0 ms. Copying that to the screen: 3.3 ms
+* Copying a 32x32 change to the screen: 0.009 ms, which is why only the parts that changed are sent
+* HelloWorld.exe is 4.7 MB, with nothing to install beside it
+
+The numbers in the corners of the Showcase windows are how long each takes to draw itself. To get the others on your machine, set the environment variable `ZBENCH` to a file name and run either example. It writes the results there and quits. Set `ZPERF` instead and the app runs normally, adding the averages to the file every 5 seconds.
 
 ## Building
 
@@ -73,9 +108,43 @@ CMake fetches pinned TinyXML-2 and SDL3 sources on their first configurations. l
 
 The result is the static library `ZFramework`. SDL3 is the default window, input and presentation layer, including on Windows. Configure with `-DZFRAMEWORK_SDL=ON` to switch an existing Windows build directory to SDL3, or `-DZFRAMEWORK_SDL=OFF` to compare against the legacy Win32 layer.
 
-There is no app here; [inPOST](https://github.com/azvenigo/inPOST), a photo management tool, is one built on it.
+It also builds the two examples, into `build/examples`. [inPOST](https://github.com/azvenigo/inPOST), a photo management tool, is a full app built on it.
 
-## Using it in an app
+## Starting a new app
+
+[examples/HelloWorld](examples/HelloWorld) is meant to be copied. It has a window that draws itself and takes clicks, a panel of controls, and saved settings.
+
+![HelloWorld](examples/images/hello-world.png)
+
+Copy the folder somewhere, then from inside it:
+
+    git init
+    git submodule add https://github.com/azvenigo/ZAppFrame.git external/ZAppFrame
+    git submodule update --init --recursive
+    cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+    cmake --build build --config Release
+
+`HelloWorld.cpp` is the app and the file to change. `App.cpp` is the startup and shutdown every app needs and can mostly be left alone. Files in `res/` are compiled into the exe.
+
+A window is a class with a Paint:
+
+```cpp
+class HelloWin : public ZWin
+{
+    bool Paint() override
+    {
+        if (!PrePaintCheck())
+            return false;
+
+        const lock_guard<recursive_mutex> lock(mpSurface->GetMutex());
+        mpSurface->Fill(0xff203040);
+        gStyleCaption.Font()->DrawTextParagraph(mpSurface.get(), "Hello World", mAreaLocal, &gStyleCaption);
+        return ZWin::Paint();
+    }
+};
+```
+
+## Adding it to an existing app
 
 Add this repo as a submodule:
 
