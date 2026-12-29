@@ -232,9 +232,9 @@ if(NOT WIN32)
 endif()
 
 if(APPLE)
-    target_link_libraries(ZFramework PUBLIC "-framework ImageIO" "-framework CoreFoundation")    # TIFFs off the clipboard
+    target_link_libraries(ZFramework PUBLIC "-framework ImageIO" "-framework CoreFoundation" "-framework Security")    # TIFFs off the clipboard; ZUpdate checks signatures
 endif()
 
 # No libcurl: ENABLE_HTTP stays undefined, so zhelpers' ZFileHTTP compiles to nothing and an app
 # stays a single exe. The update check (ZUpdate) goes through WinHTTP on Windows and a libcurl
-# loaded at run time on Linux.
+# loaded at run time on Linux and macOS.

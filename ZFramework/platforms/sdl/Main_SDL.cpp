@@ -1378,8 +1378,16 @@ namespace
 #else
         const std::filesystem::path exe = OSH::ExecutablePath();
         string sExe = exe.empty() ? string(argv0) : exe.string();
-        const char* args[] = { sExe.c_str(), nullptr };
-        if (SDL_Process* pProcess = SDL_CreateProcess(args, false))
+        std::vector<const char*> args{ sExe.c_str(), nullptr };
+#ifdef __APPLE__
+        // An app is opened, as from the Dock. Started directly it would count as part of this process,
+        // and macOS would put its questions about folders down to one that is gone.
+        const size_t nEnd = sExe.rfind(".app/Contents/MacOS/");
+        const string sApp = nEnd == string::npos ? string() : sExe.substr(0, nEnd + 4);
+        if (!sApp.empty())
+            args = { "/usr/bin/open", "-n", sApp.c_str(), nullptr };
+#endif
+        if (SDL_Process* pProcess = SDL_CreateProcess(args.data(), false))
             SDL_DestroyProcess(pProcess);   // detaches; it keeps running
 #endif
     }
