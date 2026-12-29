@@ -2279,7 +2279,9 @@ tZFontPtr ZFontSystem::GetFont(const std::string& sFontName, int32_t nHeight)
             return pFont;
     }
 
-    return CreateFont(ZFontParams(sFontName, ZFontParams::ScalePoints(nHeight)));
+    const ZFontParams params(sFontName, ZFontParams::ScalePoints(nHeight));
+    tZFontPtr pFont = CreateFont(params);
+    return pFont ? pFont : StandIn(params);
 }
 
 tZFontPtr ZFontSystem::GetFont(const ZFontParams& params)
@@ -2298,8 +2300,16 @@ tZFontPtr ZFontSystem::GetFont(const ZFontParams& params)
 
     if (findIt == mHeightToFontMap[height].end())
     {
-        return CreateFont(params);
+        tZFontPtr pFont = CreateFont(params);
+        return pFont ? pFont : StandIn(params);
     }
 
     return (*findIt).second;
+}
+
+tZFontPtr ZFontSystem::StandIn(const ZFontParams& params)
+{
+    if (mpDefault)
+        mHeightToFontMap[params.Height()][params] = mpDefault;
+    return mpDefault;
 }

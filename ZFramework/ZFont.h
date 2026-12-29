@@ -349,7 +349,8 @@ public:
     std::string     FontCacheFilename(const ZFontParams& params);   // name to store for a given set of parameters (including folder)
 
 private:
-
+    // The default font in place of one that couldn't be made, kept so that it is tried only once.
+    tZFontPtr       StandIn(const ZFontParams& params);
 
     tZFontPtr                   mpDefault;
     tFontHeightToZFontMap       mHeightToFontMap;

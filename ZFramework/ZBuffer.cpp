@@ -11,6 +11,7 @@
 #include "ZPDF.h"
 #include "ZHEIF.h"
 #include "ZRAW.h"
+#include "ZDNG.h"
 #include "ZSVG.h"
 #include "zhelpers/StringHelpers.h"
 #include "zhelpers/FileHelpers.h"
@@ -297,16 +298,23 @@ try
     // Read, not mapped: when a card is pulled or a server goes away, touching a mapped file ends the app.
     std::vector<uint8_t> fileData;
     ZRAW::Preview preview;
+    ZDNG::Image developed;
     if (bRAW)
     {
-        if (!ZRAW::ReadPreview(sFilename, preview, mEXIF, nFitWidth, nFitHeight))
+        if (ZRAW::ReadPreview(sFilename, preview, mEXIF, nFitWidth, nFitHeight))
         {
-            ZDEBUG_OUT("ERROR: No preview in ", sFilename, "\n");
-            return false;
+            pScanFileData = preview.jpeg.data();
+            nFileSize = preview.jpeg.size();
         }
-
-        pScanFileData = preview.jpeg.data();
-        nFileSize = preview.jpeg.size();
+        else
+        {
+            const bool bTurned = mEXIF.Orientation >= kLeftAndVFlip && mEXIF.Orientation <= kRight;
+            if (sExt != ".dng" || !ZDNG::Develop(sFilename, developed, bTurned ? nFitHeight : nFitWidth, bTurned ? nFitWidth : nFitHeight))
+            {
+                ZDEBUG_OUT("ERROR: No preview in ", sFilename, "\n");
+                return false;
+            }
+        }
     }
     else if (!bEmbedded)
     {
@@ -321,13 +329,14 @@ try
         nFileSize = fileData.size();
     }
 
-    if (nFileSize == 0 || nFileSize > (size_t)INT_MAX)      // the decoders take an int
+    const bool bDeveloped = !developed.pixels.empty();
+    if (!bDeveloped && (nFileSize == 0 || nFileSize > (size_t)INT_MAX))      // the decoders take an int
         return false;
 
     // Some phones and sites hand out a JPEG under the name of a HEIC.
     const bool bNamedWrong = bHEIF && nFileSize > 2 && pScanFileData[0] == 0xff && pScanFileData[1] == 0xd8;
     bHEIF = bHEIF && !bNamedWrong;
-    const bool bJPEG = (bRAW || bNamedWrong || sExt == ".jpg" || sExt == ".jpeg");
+    const bool bJPEG = !bDeveloped && (bRAW || bNamedWrong || sExt == ".jpg" || sExt == ".jpeg");
 
     if (bHEIF)
         ZHEIF::ReadEXIF(sFilename, mEXIF);
@@ -367,6 +376,14 @@ try
         nSourceHeight = image.nHeight;
         icc = std::move(image.icc);
     }
+    else if (bDeveloped)
+    {
+        if (!AllocateUncleared(developed.nWidth, developed.nHeight))
+            return false;
+        memcpy(mpPixels, developed.pixels.data(), developed.pixels.size() * sizeof(uint32_t));
+        nSourceWidth = developed.nSourceWidth;
+        nSourceHeight = developed.nSourceHeight;
+    }
     else
     {
         if (!LoadFromSTB(pScanFileData, nFileSize))
@@ -381,7 +398,7 @@ try
 
     ConvertFromProfile(icc);
 
-    if (mEXIF.Orientation != 0)
+    if (mEXIF.Orientation > kNone && mEXIF.Orientation <= kRight)       // a damaged file can hold any number
     {
         eOrientation reverse;
         

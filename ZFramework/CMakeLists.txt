@@ -102,7 +102,9 @@ ZPNG.h                ZPNG.cpp
 ZBMP.h                ZBMP.cpp
 ZPDF.h                platforms/windows/ZPDF_Windows.cpp
 ZByteReader.h
+ZTIFF.h
 ZRAW.h                ZRAW.cpp
+ZDNG.h                ZDNG.cpp
 ZHEIF.h               ZHEIF.cpp
 
 ZGraphicSystem.h      ZGraphicSystem.cpp

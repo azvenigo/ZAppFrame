@@ -3,6 +3,7 @@
 #include <ctime>
 #include <set>
 #include "ZByteReader.h"
+#include "ZTIFF.h"
 #include "zhelpers/StringHelpers.h"
 
 using namespace std;
@@ -22,90 +23,6 @@ namespace
         uint64_t    nExif = 0;          // its Exif segment, from "Exif\0\0" on
         size_t      nExifBytes = 0;
     };
-
-    struct Entry
-    {
-        uint32_t    nTag = 0;
-        uint32_t    nType = 0;
-        uint32_t    nCount = 0;
-        uint64_t    nData = 0;          // where the values are, in the file
-        uint64_t    nBytes = 0;
-    };
-
-    // One TIFF structure: offsets in it count from nBase.
-    struct Tiff
-    {
-        ZByteReader&    file;
-        uint64_t        nBase = 0;
-        bool            bIntel = true;
-
-        bool Open(uint64_t nAt)
-        {
-            uint8_t head[4] = {};
-            if (!file.Read(nAt, head, 4))
-                return false;
-            nBase = nAt;
-            bIntel = head[0] == 'I' && head[1] == 'I';
-            if (!bIntel && !(head[0] == 'M' && head[1] == 'M'))
-                return false;
-            const uint32_t nMagic = file.U16(nAt + 2, bIntel);
-            return nMagic == 0x2a || nMagic == 0x55 || nMagic == 0x4f52 || nMagic == 0x5352;    // TIFF, Panasonic, Olympus (two)
-        }
-
-        uint64_t First() { return file.U32(nBase + 4, bIntel); }
-
-        // The entries at an offset from the base, and the offset of the next directory (0: none).
-        bool Directory(uint64_t nOffset, vector<Entry>& entries, uint64_t& nNext)
-        {
-            static const uint32_t kTypeBytes[] = { 0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8, 4 };
-
-            entries.clear();
-            nNext = 0;
-            const uint64_t nAt = nBase + nOffset;
-            const uint32_t nCount = file.U16(nAt, bIntel);
-            if (nOffset == 0 || nCount == 0 || nCount > 1024)
-                return false;
-
-            for (uint32_t i = 0; i < nCount; i++)
-            {
-                const uint64_t nEntry = nAt + 2 + (uint64_t)i * 12;
-                Entry e;
-                e.nTag = file.U16(nEntry, bIntel);
-                e.nType = file.U16(nEntry + 2, bIntel);
-                e.nCount = file.U32(nEntry + 4, bIntel);
-                if (e.nType == 0 || e.nType >= size(kTypeBytes))
-                    continue;
-                e.nBytes = (uint64_t)e.nCount * kTypeBytes[e.nType];
-                e.nData = e.nBytes <= 4 ? nEntry + 8 : nBase + file.U32(nEntry + 8, bIntel);
-                if (e.nBytes > file.Size() || e.nData > file.Size() - e.nBytes)
-                    continue;
-                entries.push_back(e);
-            }
-            nNext = file.U32(nAt + 2 + (uint64_t)nCount * 12, bIntel);
-            return true;
-        }
-
-        uint32_t Value(const Entry& e, uint32_t n = 0)
-        {
-            if (n >= e.nCount)
-                return 0;
-            if (e.nType == 3)
-                return file.U16(e.nData + n * 2, bIntel);
-            if (e.nType == 4 || e.nType == 13)
-                return file.U32(e.nData + (uint64_t)n * 4, bIntel);
-            return 0;
-        }
-    };
-
-    const Entry* Find(const vector<Entry>& entries, uint32_t nTag)
-    {
-        for (const Entry& e : entries)
-        {
-            if (e.nTag == nTag)
-                return &e;
-        }
-        return nullptr;
-    }
 
     // The header of a JPEG libjpeg can decode to a picture. RAW data is often a JPEG too, but a lossless
     // one (SOF3), and so is not taken.
@@ -257,7 +174,7 @@ namespace
 
         // easyexif reads an Exif segment, not a RAW file, so the directories it knows are put together
         // into one: small, whatever the RAW's own magic number, and with the offsets made good.
-        void ParseExif(Tiff& main, const vector<Entry>& ifd0, Tiff& exif, const vector<Entry>& exifIFD, Tiff& gps, const vector<Entry>& gpsIFD)
+        void ParseExif(ZTIFF& main, const vector<ZTIFFEntry>& ifd0, ZTIFF& exif, const vector<ZTIFFEntry>& exifIFD, ZTIFF& gps, const vector<ZTIFFEntry>& gpsIFD)
         {
             const bool bIntel = main.bIntel;
             vector<uint8_t> out = { 'E', 'x', 'i', 'f', 0, 0, (uint8_t)(bIntel ? 'I' : 'M'), (uint8_t)(bIntel ? 'I' : 'M') };
@@ -280,10 +197,10 @@ namespace
             };
 
             // pLinks: the tags whose offsets are filled in later
-            auto PutDirectory = [&](Tiff& from, const vector<Entry>& entries, const vector<uint32_t>& links, size_t* pLinks)
+            auto PutDirectory = [&](ZTIFF& from, const vector<ZTIFFEntry>& entries, const vector<uint32_t>& links, size_t* pLinks)
             {
-                vector<Entry> keep;
-                for (const Entry& e : entries)
+                vector<ZTIFFEntry> keep;
+                for (const ZTIFFEntry& e : entries)
                 {
                     const bool bLarge = e.nBytes > kMaxExifValue || e.nTag == 0x927c;      // the maker's own notes
                     if (from.bIntel == bIntel && !bLarge && e.nTag != 0x8769 && e.nTag != 0x8825 && e.nTag != 0x014a && e.nTag != 0xa005)
@@ -294,7 +211,7 @@ namespace
                 const size_t nEntries = out.size();
                 out.resize(nEntries + (keep.size() + links.size()) * 12 + 4);
                 size_t nAt = nEntries;
-                for (const Entry& e : keep)
+                for (const ZTIFFEntry& e : keep)
                 {
                     vector<uint8_t> value;
                     if (e.nBytes > 0)
@@ -354,13 +271,13 @@ namespace
 
         // Olympus keeps the JPEG where only its maker notes say. Newer notes count offsets from their
         // own start, older ones from the file's.
-        void ReadOlympusNotes(Tiff& tiff, const Entry& notes)
+        void ReadOlympusNotes(ZTIFF& tiff, const ZTIFFEntry& notes)
         {
             uint8_t head[16] = {};
             if (!mFile.Read(notes.nData, head, sizeof(head)))
                 return;
 
-            Tiff maker{ mFile, notes.nData, tiff.bIntel };
+            ZTIFF maker{ mFile, notes.nData, tiff.bIntel };
             uint64_t nFirst = 0;
             if (memcmp(head, "OLYMPUS\0", 8) == 0)
                 nFirst = 12;
@@ -374,32 +291,32 @@ namespace
             else
                 return;
 
-            vector<Entry> entries;
+            vector<ZTIFFEntry> entries;
             uint64_t nNext = 0;
             if (!maker.Directory(nFirst, entries, nNext))
                 return;
-            const Entry* pSettings = Find(entries, 0x2020);
+            const ZTIFFEntry* pSettings = ZTIFF::Find(entries, 0x2020);
             if (!pSettings)
                 return;
             const uint64_t nSettings = pSettings->nBytes > 4 ? pSettings->nData - maker.nBase : mFile.U32(pSettings->nData, maker.bIntel);
             if (!maker.Directory(nSettings, entries, nNext))
                 return;
-            const Entry* pStart = Find(entries, 0x0101);
-            const Entry* pLength = Find(entries, 0x0102);
+            const ZTIFFEntry* pStart = ZTIFF::Find(entries, 0x0101);
+            const ZTIFFEntry* pLength = ZTIFF::Find(entries, 0x0102);
             if (pStart && pLength)
                 AddJPEG(maker.nBase + maker.Value(*pStart), maker.Value(*pLength));
         }
 
         void ReadTIFF()
         {
-            Tiff tiff{ mFile };
+            ZTIFF tiff{ mFile };
             if (!tiff.Open(0))
                 return;
 
             vector<uint64_t> todo{ tiff.First() };
             set<uint64_t> seen;
-            vector<Entry> ifd0;
-            vector<Entry> entries;
+            vector<ZTIFFEntry> ifd0;
+            vector<ZTIFFEntry> entries;
             while (!todo.empty() && seen.size() < 64)
             {
                 const uint64_t nOffset = todo.back();
@@ -412,35 +329,35 @@ namespace
                 if (nNext != 0)
                     todo.push_back(nNext);
 
-                if (const Entry* pSubs = Find(entries, 0x014a))
+                if (const ZTIFFEntry* pSubs = ZTIFF::Find(entries, 0x014a))
                 {
                     for (uint32_t i = 0; i < min(pSubs->nCount, 16u); i++)
                         todo.push_back(tiff.Value(*pSubs, i));
                 }
 
-                const Entry* pStart = Find(entries, 0x0201);
-                const Entry* pLength = Find(entries, 0x0202);
+                const ZTIFFEntry* pStart = ZTIFF::Find(entries, 0x0201);
+                const ZTIFFEntry* pLength = ZTIFF::Find(entries, 0x0202);
                 if (pStart && pLength)
                     AddJPEG(tiff.nBase + tiff.Value(*pStart), tiff.Value(*pLength));
 
-                const Entry* pCompression = Find(entries, 0x0103);
-                pStart = Find(entries, 0x0111);
-                pLength = Find(entries, 0x0117);
+                const ZTIFFEntry* pCompression = ZTIFF::Find(entries, 0x0103);
+                pStart = ZTIFF::Find(entries, 0x0111);
+                pLength = ZTIFF::Find(entries, 0x0117);
                 if (pStart && pLength && pStart->nCount == 1 && pCompression && (tiff.Value(*pCompression) == 6 || tiff.Value(*pCompression) == 7))
                     AddJPEG(tiff.nBase + tiff.Value(*pStart), tiff.Value(*pLength));
 
-                if (const Entry* pPanasonic = Find(entries, 0x002e))
+                if (const ZTIFFEntry* pPanasonic = ZTIFF::Find(entries, 0x002e))
                     AddJPEG(pPanasonic->nData, pPanasonic->nBytes);
             }
 
             uint64_t nNext = 0;
-            vector<Entry> exif;
-            vector<Entry> gps;
-            if (const Entry* pExif = Find(ifd0, 0x8769))
+            vector<ZTIFFEntry> exif;
+            vector<ZTIFFEntry> gps;
+            if (const ZTIFFEntry* pExif = ZTIFF::Find(ifd0, 0x8769))
                 tiff.Directory(tiff.Value(*pExif), exif, nNext);
-            if (const Entry* pGPS = Find(ifd0, 0x8825))
+            if (const ZTIFFEntry* pGPS = ZTIFF::Find(ifd0, 0x8825))
                 tiff.Directory(tiff.Value(*pGPS), gps, nNext);
-            if (const Entry* pNotes = Find(exif, 0x927c))
+            if (const ZTIFFEntry* pNotes = ZTIFF::Find(exif, 0x927c))
                 ReadOlympusNotes(tiff, *pNotes);
             ParseExif(tiff, ifd0, tiff, exif, tiff, gps);
         }
@@ -449,8 +366,8 @@ namespace
         // as a TIFF per directory.
         void ReadCR3()
         {
-            Tiff cmt[3] = { { mFile }, { mFile }, { mFile } };
-            vector<Entry> entries[3];
+            ZTIFF cmt[3] = { { mFile }, { mFile }, { mFile } };
+            vector<ZTIFFEntry> entries[3];
             auto ReadCMT = [&](int n, const ZMediaBox& box)
             {
                 uint64_t nNext = 0;
