@@ -80,7 +80,7 @@ std::string ZThumbCache::IdentityKey(const std::filesystem::path& imagePath, int
     sKey += "|";
     sKey += std::to_string(nFileSize);
     if (sKey.find(".psd|") != std::string::npos)
-        sKey += "|2";       // the version of the PSD decoding: raise it when that changes, or thumbnails made before are kept
+        sKey += "|3";       // the version of the PSD decoding: raise it when that changes, or thumbnails made before are kept
     return sKey;
 }
 

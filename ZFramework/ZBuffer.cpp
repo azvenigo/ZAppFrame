@@ -12,6 +12,7 @@
 #include "ZHEIF.h"
 #include "ZRAW.h"
 #include "ZDNG.h"
+#include "ZPSD.h"
 #include "ZSVG.h"
 #include "zhelpers/StringHelpers.h"
 #include "zhelpers/FileHelpers.h"
@@ -293,6 +294,7 @@ try
 #ifdef STB_IMAGE_IMPLEMENTATION
     mEXIF.clear();
     const bool bRAW = !bEmbedded && ZRAW::IsRAW(sFilename);
+    const bool bPSD = !bEmbedded && sExt == ".psd";
     bool bHEIF = !bEmbedded && ZHEIF::kSupported && ZHEIF::IsHEIF(sFilename);
 
     // Read, not mapped: when a card is pulled or a server goes away, touching a mapped file ends the app.
@@ -316,9 +318,21 @@ try
             }
         }
     }
+    else if (bPSD && !ZPSD::HasComposite(filename))
+    {
+        ZPSD::Image composed;
+        if (!ZPSD::Compose(filename, composed))
+        {
+            ZDEBUG_OUT("ERROR: No picture in ", sFilename, "\n");
+            return false;
+        }
+        developed.pixels = std::move(composed.pixels);
+        developed.nWidth = developed.nSourceWidth = composed.nWidth;
+        developed.nHeight = developed.nSourceHeight = composed.nHeight;
+    }
     else if (!bEmbedded)
     {
-        const bool bWithoutLayers = (sExt == ".psd") && ReadPSDWithoutLayers(filename, fileData);
+        const bool bWithoutLayers = bPSD && ReadPSDWithoutLayers(filename, fileData);
         if (!bWithoutLayers && !ReadPictureFile(filename, fileData))
         {
             ZDEBUG_OUT("ERROR: Could not read ", sFilename, "\n");
@@ -396,6 +410,8 @@ try
         PNGProfile(pScanFileData, nFileSize, icc);
     }
 
+    if (bPSD)
+        icc = ZPSD::Profile(filename);
     ConvertFromProfile(icc);
 
     if (mEXIF.Orientation > kNone && mEXIF.Orientation <= kRight)       // a damaged file can hold any number

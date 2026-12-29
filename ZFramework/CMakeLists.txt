@@ -106,6 +106,7 @@ ZByteReader.h
 ZTIFF.h
 ZRAW.h                ZRAW.cpp
 ZDNG.h                ZDNG.cpp
+ZPSD.h                ZPSD.cpp
 ZHEIF.h               ZHEIF.cpp
 
 ZGraphicSystem.h      ZGraphicSystem.cpp
