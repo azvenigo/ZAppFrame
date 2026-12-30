@@ -76,18 +76,16 @@ bool ZGraphicSystem::HandleModeChanges(ZRect& r)
     if (mpScreenBuffer && mpScreenBuffer->GetArea() == r)
         return true;
 
-    if (mpScreenBuffer)
-    {
-        if (mpScreenBuffer->GetArea() == r)
-            return true;
-
-        mpScreenBuffer->Shutdown();
-    }
+    ZScreenBuffer* pOld = mpScreenBuffer;
+    if (pOld)
+        pOld->Shutdown();       // frees its pixels before the new ones are allocated
 
     SetArea(r);
 
     mpScreenBuffer = new ZScreenBuffer();
     mpScreenBuffer->Init(mrSurfaceArea.Width(), mrSurfaceArea.Height(), this);
+
+    delete pOld;
 
     return true;
 }

@@ -517,6 +517,10 @@ uint32_t ZRasterizer::SampleTexture_ZoomedOut(ZBuffer* pTexture, double fTexture
         }
     }
 
+    // Every sub-sample fell outside the texture. Alpha 0 is a pixel the caller leaves alone.
+    if (nSamples == 0)
+        return 0;
+
     uint32_t nFinalCol = ARGB(
         (uint32_t)(nFinalA / nSamples),
         (uint32_t)(nFinalR / nSamples),
