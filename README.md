@@ -1,5 +1,5 @@
 # ZAppFrame
-A cross platform game framework that implements (almost) everything from the pixel up. 
+A cross platform app (or game) framework that implements (almost) everything from the pixel up. 
 The framework uses threading (almost to an extreme) where every gui element (aka ZWin) has its own message queue and thread. Vast majority of the time the threads are asleep waiting on a condition variable, so the application uses very little CPU. I take advantage of OS thread scheduling efficiencies wherever possible.
 
 The system determines visibility lists and in combination with dirty rect system, renders only portions of the screen that have changed.
