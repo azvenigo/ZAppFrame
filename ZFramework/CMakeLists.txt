@@ -123,6 +123,7 @@ ZScreens.h            ZScreens.cpp
 ZFramePerf.h          ZFramePerf.cpp
 ZFont.h               ZFont.cpp
 ZInput.h              ZInput.cpp
+ZKeyBindings.h        ZKeyBindings.cpp
 )
 
 set(ZFRAMEWORK_FILES

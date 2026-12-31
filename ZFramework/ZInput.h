@@ -17,7 +17,8 @@ typedef std::shared_ptr<ZWin> tZWinPtr;
 
 // The UI's text as this platform has it. It is written for Windows; elsewhere Explorer and the Recycle Bin
 // become the file manager and the Trash, and on a Mac the keys change too: "CTRL+S" is "CMD+S", ALT OPTION
-// and so on. Tooltips go through it on their own (ShowTooltip).
+// and so on. A key the user can change is written as its action, "%undo%" (ZKeyBindings::Expand). Tooltips go
+// through it on their own (ShowTooltip).
 std::string PlatformText(const std::string& sText);
 
 class ZInput
