@@ -3,6 +3,7 @@
 #include "zhelpers/StringHelpers.h"
 #include "ZTimer.h"
 #include "ZMainWin.h"
+#include "ZKeyBindings.h"
 #include <bit>
 
 #ifdef _WIN64
@@ -48,7 +49,7 @@ namespace
     }
 }
 
-string PlatformText(const string& sText)
+static string PlatformWords(const string& sText)
 {
     string s(sText);
 
@@ -89,7 +90,7 @@ string PlatformText(const string& sText)
     return s;
 }
 #elif !defined(_WIN32)
-string PlatformText(const string& sText)
+static string PlatformWords(const string& sText)
 {
     string s(sText);
     ReplaceText(s, " in Explorer", " in the file manager");
@@ -101,11 +102,17 @@ string PlatformText(const string& sText)
     return s;
 }
 #else
-string PlatformText(const string& sText)
+static string PlatformWords(const string& sText)
 {
     return sText;
 }
 #endif
+
+string PlatformText(const string& sText)
+{
+    // The keys last: theirs are in this platform's words already.
+    return gKeyBindings.Expand(PlatformWords(sText));
+}
 
 ZInput::ZInput() : captureWin(nullptr), mouseOverWin(nullptr), keyboardFocusWin(nullptr), lastMouseMove(-1, -1), lastMouseMoveTime(0), toolTipExpires(0), bMouseHoverPosted(false), lButtonDown(false), rButtonDown(false)
 {
