@@ -217,6 +217,11 @@ public:
     void                    SetDropShadow(uint32_t col, ZPoint offset, float radius);
     void                    SetDropShadow();    // the house one: dialogs, menus and popups
 
+    // Rounds the window itself: outside the arc is whatever is behind it, shadow and all, whichever windows
+    // that is. The window still paints its whole rect, and should paint its corners in its edge's color, as
+    // the pixels the arc goes through are blended from it. For one that floats over others. 0 is square.
+    void                    SetCornerRadius(int64_t nRadius);
+
     // Lays a col over the whole of the app behind this window while it is up, for a dialog that wants the
     // eye to itself. Its alpha is how strong; 0 turns it off. rExcept, in screen space, is left as it is,
     // with a line of nRingCol around it: one part of the app pointed out while the rest steps back.
@@ -294,6 +299,7 @@ protected:
     ZPoint                  mDropShadowOffset;
     float                   mDropShadowRadius = 0.0f;
     tZBufferPtr             mpDropShadow;       // the mask, for the size it was last rendered at
+    std::atomic<int64_t>    mnCornerRadius = 0;
     uint32_t                mDimBehindCol = 0;
     ZRect                   mrDimExcept;
     uint32_t                mDimRingCol = 0;

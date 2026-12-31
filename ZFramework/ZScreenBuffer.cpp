@@ -204,6 +204,8 @@ int32_t ZScreenBuffer::RenderVisibleRects()
         restoreList.swap(mRestoreList);
     }
 
+    std::vector<ZBuffer*> repainted;
+
     const std::lock_guard<std::mutex> surfaceLock(mScreenRectListMutex);
     for (auto& sr : mScreenRectList)
     {
@@ -234,7 +236,12 @@ int32_t ZScreenBuffer::RenderVisibleRects()
         // since, so a copy would reproduce what is on this surface. The one reason to copy a clean window
         // is that an overlay was on top of it and the ground it covered has to come back.
         bool bRender = (pCurBuffer->mRenderState == ZBuffer::kReadyToRender);
-        if (!bRender)
+        if (bRender)
+        {
+            if (repainted.empty() || repainted.back() != pCurBuffer.get())
+                repainted.push_back(pCurBuffer.get());
+        }
+        else
         {
             for (auto& rRestore : restoreList)
             {
@@ -249,12 +256,7 @@ int32_t ZScreenBuffer::RenderVisibleRects()
         if (bRender)
         {
             nRenderedCount++;
-            ZRect rTexture(sr.mpSourceBuffer->GetArea());
-
-            ZRect rSource(sr.mSourcePt.x, sr.mSourcePt.y, sr.mSourcePt.x + sr.mrDest.Width(), sr.mSourcePt.y + sr.mrDest.Height());
-            Blt(sr.mpSourceBuffer.get(), rSource, sr.mrDest);
-            MarkChanged(sr.mrDest);
-            PaintShadows(this, sr, sr.mrDest, ZPoint(0, 0));
+            Composite(sr, sr.mrDest);
             nRenderedPixels += sr.mrDest.Area();
         }
     }
@@ -267,8 +269,37 @@ int32_t ZScreenBuffer::RenderVisibleRects()
         pCurBuffer->GetMutex().unlock();
 #endif
 
+    // A rounded window that repainted has new pixels in its corners as well, and those are laid over the
+    // windows behind.
+    for (auto& caster : mShadowList)
+    {
+        if (caster.mnCorners == 0 || std::find(repainted.begin(), repainted.end(), caster.mpShadow.get()) == repainted.end())
+            continue;
+
+        for (const ZRect& rCorner : CornerRects(caster.mrDest, caster.mnCorners))
+        {
+            for (auto& sr : mScreenRectList)
+            {
+                ZRect rPart(sr.mrDest);
+                if (sr.mnZ >= caster.mnZ || !rPart.Intersect(rCorner))
+                    continue;
+                const std::lock_guard<std::recursive_mutex> sourceLock(sr.mpSourceBuffer->GetMutex());
+                if (sr.mpSourceBuffer->mRenderState != ZBuffer::kBusy_SkipRender)
+                    Composite(sr, rPart);
+            }
+        }
+    }
+
     ZFramePerf::Composited(gTimer.GetUSSinceEpoch() - nStartUS, nRenderedPixels);
     return (int32_t) nRenderedCount;
+}
+
+// rPart of sr onto this surface, with what is laid over it. Its source is locked.
+void ZScreenBuffer::Composite(const ZScreenRect& sr, const ZRect& rPart)
+{
+    Blt(sr.mpSourceBuffer.get(), rPart.OffsetRect(ZPoint(sr.mSourcePt.x - sr.mrDest.left, sr.mSourcePt.y - sr.mrDest.top)), rPart);
+    MarkChanged(rPart);
+    PaintShadows(this, sr, rPart, ZPoint(0, 0));
 }
 
 #if defined(_WIN64) && !defined(ZPLATFORM_SDL)
@@ -502,9 +533,37 @@ bool ZScreenBuffer::AddScreenRectAndComputeVisibility(const ZScreenRect& screenR
     if (!mbRenderingEnabled)
         return false;
 
-    // The new rect goes on top of all previous ones (painter's algorithm).
+    const std::lock_guard<std::mutex> surfaceLock(mScreenRectListMutex);
+    AddRect(screenRect, ++mnBuildingZ);
+    return true;
+}
+
+// All but the squares its corners are in, where the windows behind stay in the list. AddCorners has what
+// goes over them there.
+void ZScreenBuffer::AddRoundedAndComputeVisibility(const ZScreenRect& screenRect, const ZRect& rWindow, int64_t nRadius)
+{
+    if (!mbRenderingEnabled)
+        return;
 
     const std::lock_guard<std::mutex> surfaceLock(mScreenRectListMutex);
+    const int32_t nZ = ++mnBuildingZ;
+    const ZRect bands[] =
+    {
+        ZRect(rWindow.left + nRadius, rWindow.top, rWindow.right - nRadius, rWindow.top + nRadius),
+        ZRect(rWindow.left, rWindow.top + nRadius, rWindow.right, rWindow.bottom - nRadius),
+        ZRect(rWindow.left + nRadius, rWindow.bottom - nRadius, rWindow.right - nRadius, rWindow.bottom),
+    };
+    for (const ZRect& rBand : bands)
+    {
+        ZRect r(screenRect.mrDest);
+        if (r.Intersect(rBand) && r.Width() > 0 && r.Height() > 0)
+            AddRect(ZScreenRect(screenRect.mpSourceBuffer, r, ZPoint(screenRect.mSourcePt.x + r.left - screenRect.mrDest.left, screenRect.mSourcePt.y + r.top - screenRect.mrDest.top)), nZ);
+    }
+}
+
+void ZScreenBuffer::AddRect(const ZScreenRect& screenRect, int32_t nZ)
+{
+    // The new rect goes on top of all previous ones (painter's algorithm).
 
     tScreenRectList oldList(std::move(mBuildingList));          // move over what the walk has added so far
     tScreenRectList newList;
@@ -645,13 +704,12 @@ bool ZScreenBuffer::AddScreenRectAndComputeVisibility(const ZScreenRect& screenR
     }
 
     ZScreenRect top(screenRect);
-    top.mnZ = ++mnBuildingZ;
+    top.mnZ = nZ;
     newList.push_back(std::move(top));
 
     // No render flags are set here: they promise that this list is the one being composited from, which
     // isn't so until CommitVisibilityList.
     mBuildingList = newList;
-    return true;
 }
 
 void ZScreenBuffer::ResetVisibilityList()
@@ -695,6 +753,51 @@ void ZScreenBuffer::AddShadowCaster(tZBufferPtr pShadow, const ZRect& rDest, uin
 
     const std::lock_guard<std::mutex> surfaceLock(mScreenRectListMutex);
     mBuildingShadows.push_back(ZShadowCaster{ pShadow, rDest, nAlpha, mnBuildingZ, rClip });
+}
+
+void ZScreenBuffer::AddCorners(tZBufferPtr pFrame, const ZRect& rWindow, int64_t nRadius, const ZRect& rClip)
+{
+    const std::lock_guard<std::mutex> surfaceLock(mScreenRectListMutex);
+    mBuildingShadows.push_back(ZShadowCaster{ pFrame, rWindow, 0xff, mnBuildingZ, rClip, nRadius });
+}
+
+std::array<ZRect, 4> ZScreenBuffer::CornerRects(const ZRect& r, int64_t n)
+{
+    return { ZRect(r.left, r.top, r.left + n, r.top + n), ZRect(r.right - n, r.top, r.right, r.top + n),
+             ZRect(r.left, r.bottom - n, r.left + n, r.bottom), ZRect(r.right - n, r.bottom - n, r.right, r.bottom) };
+}
+
+// What is inside the arc, over what is behind the window: the arc of ZBuffer::FillRounded, antialiased alike.
+void ZScreenBuffer::PaintCorners(ZBuffer* pDst, const ZShadowCaster& caster, const ZRect& rArea, const ZPoint& dstOffset)
+{
+    ZBuffer* pFrame = caster.mpShadow.get();
+    const std::lock_guard<std::recursive_mutex> frameLock(pFrame->GetMutex());
+    const ZRect& rWindow = caster.mrDest;
+    if (pFrame->mRenderState == ZBuffer::kBusy_SkipRender || pFrame->GetArea().Width() != rWindow.Width() || pFrame->GetArea().Height() != rWindow.Height())
+        return;     // not painted at this size yet; when it is, RenderVisibleRects comes back for them
+
+    const int64_t nRadius = caster.mnCorners;
+    for (const ZRect& rCorner : CornerRects(rWindow, nRadius))
+    {
+        ZRect r(rArea);
+        if (!r.Intersect(rCorner))
+            continue;
+        for (int64_t y = r.top; y < r.bottom; y++)
+        {
+            const double fDY = (double)(nRadius - std::min(y - rWindow.top, rWindow.bottom - 1 - y));
+            for (int64_t x = r.left; x < r.right; x++)
+            {
+                const double fDX = (double)(nRadius - std::min(x - rWindow.left, rWindow.right - 1 - x));
+                const double fCoverage = (double)nRadius + 0.5 - sqrt(fDX * fDX + fDY * fDY);
+                if (fCoverage <= 0.0)
+                    continue;
+
+                const uint32_t nCol = pFrame->GetPixel(x - rWindow.left, y - rWindow.top);
+                const int64_t px = x + dstOffset.x, py = y + dstOffset.y;
+                pDst->SetPixel(px, py, fCoverage >= 1.0 ? nCol : COL::AlphaBlend_Col2Alpha(nCol, pDst->GetPixel(px, py), (uint32_t)(fCoverage * 255.0 + 0.5)));
+            }
+        }
+    }
 }
 
 void ZScreenBuffer::AddDim(uint32_t nCol, const ZRect& rExcept, uint32_t nRingCol, int64_t nRingWidth)
@@ -742,6 +845,12 @@ void ZScreenBuffer::PaintShadows(ZBuffer* pDst, const ZScreenRect& sr, const ZRe
         ZRect rArea(rAbs);
         if (!rArea.Intersect(caster.mrDest) || (caster.mrClip.Width() > 0 && !rArea.Intersect(caster.mrClip)))
             continue;
+
+        if (caster.mnCorners > 0)
+        {
+            PaintCorners(pDst, caster, rArea, dstOffset);
+            continue;
+        }
 
         ZRect rDst(rArea.OffsetRect(dstOffset));
         if (!caster.mpShadow)

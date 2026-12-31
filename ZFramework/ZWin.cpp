@@ -878,11 +878,15 @@ bool ZWin::ComputeVisibility()
     if (mbPaints && mpSurface)
     {
         SizePresented();
+        const int64_t nCorners = std::min<int64_t>(mnCornerRadius, std::min(mAreaAbsolute.Width(), mAreaAbsolute.Height()) / 2);
         ZRect rShown(mAreaAbsolute);
         if (srVisibleIn.Width() <= 0 || rShown.Intersect(srVisibleIn))
         {
             ZScreenRect sr(mpPresented, rShown, ZPoint(rShown.left - mAreaAbsolute.left, rShown.top - mAreaAbsolute.top));
-            gpGraphicSystem->GetScreenBuffer()->AddScreenRectAndComputeVisibility(sr);
+            if (nCorners > 0)
+                gpGraphicSystem->GetScreenBuffer()->AddRoundedAndComputeVisibility(sr, mAreaAbsolute, nCorners);
+            else
+                gpGraphicSystem->GetScreenBuffer()->AddScreenRectAndComputeVisibility(sr);
         }
 
         if (mDimBehindCol)
@@ -899,6 +903,9 @@ bool ZWin::ComputeVisibility()
             rShadow.Offset(mDropShadowOffset.x, mDropShadowOffset.y);
             gpGraphicSystem->GetScreenBuffer()->AddShadowCaster(mpDropShadow, rShadow, ARGB_A(mDropShadowCol), srVisibleIn);
         }
+
+        if (nCorners > 0)
+            gpGraphicSystem->GetScreenBuffer()->AddCorners(mpPresented, mAreaAbsolute, nCorners, srVisibleIn);
     }
 
     for (tWinList::reverse_iterator it = mChildList.rbegin(); it != mChildList.rend(); it++)
@@ -933,6 +940,12 @@ void ZWin::SetDropShadow(uint32_t col, ZPoint offset, float radius)
 void ZWin::SetDropShadow()
 {
     SetDropShadow(0x80000000, ZPoint(5, 5), 28.0f);     // big and soft, so it lifts off whatever is behind it
+}
+
+void ZWin::SetCornerRadius(int64_t nRadius)
+{
+    if (mnCornerRadius.exchange(nRadius) != nRadius && gpGraphicSystem && gpGraphicSystem->GetScreenBuffer())
+        gpGraphicSystem->GetScreenBuffer()->SetVisibilityComputingFlag(true);
 }
 
 void ZWin::SetDimBehind(uint32_t col)

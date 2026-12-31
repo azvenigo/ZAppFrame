@@ -2,6 +2,7 @@
 
 #include "ZBuffer.h"
 #include "ZGraphicSystem.h"
+#include <array>
 
 
 class ZScreenRect
@@ -44,6 +45,7 @@ struct ZShadowCaster
     uint32_t    mnAlpha;        // overall strength; for a dim, its ARGB
     int32_t     mnZ;            // the caster's place in the walk; only windows below it are darkened
     ZRect       mrClip;         // where it may fall; empty for anywhere
+    int64_t     mnCorners = 0;  // not a shadow but the caster's own rounded corners, of this radius: mpShadow is its frame
 };
 typedef std::list<ZShadowCaster> tShadowCasterList;
 
@@ -76,6 +78,7 @@ public:
     // frame; mbVisibilityNeedsComputing stays set, so the next frame retries.
     void    ResetVisibilityList();                  // start a fresh build; does not disturb the live list
     bool    AddScreenRectAndComputeVisibility(const ZScreenRect& screenRect);
+    void    AddRoundedAndComputeVisibility(const ZScreenRect& screenRect, const ZRect& rWindow, int64_t nRadius);  // rWindow is all of it, screenRect the part shown
     void    CommitVisibilityList();                 // publish the build, and mark every buffer in it for redraw
     void    AbandonVisibilityList();                // the walk failed; keep the list we were already using
     void    SetVisibilityComputingFlag(bool bSet) { mbVisibilityNeedsComputing = bSet; }
@@ -89,6 +92,7 @@ public:
     // published or abandoned with the rest of the list.
     void    AddShadowCaster(tZBufferPtr pShadow, const ZRect& rDest, uint32_t nAlpha, const ZRect& rClip = ZRect());
     void    AddDim(uint32_t nCol, const ZRect& rExcept = {}, uint32_t nRingCol = 0, int64_t nRingWidth = 0);  // the same, but one flat col over everything behind the window, except rExcept, with a ring around that
+    void    AddCorners(tZBufferPtr pFrame, const ZRect& rWindow, int64_t nRadius, const ZRect& rClip = ZRect());   // last, so the window's own shadow is under them
     static tZBufferPtr RenderRectShadow(int64_t nWidth, int64_t nHeight, float fRadius, uint32_t nCol);   // a nWidth x nHeight box, its edges blurred over fRadius; the result is padded by fRadius on every side
 
     bool    RenderBuffer(ZBuffer* pSrc, const ZRect& rSrc, const ZRect& rDst);
@@ -129,6 +133,10 @@ protected:
     tShadowCasterList   mShadowList;        // same lifecycle as the two lists above
     tShadowCasterList   mBuildingShadows;
     int32_t             mnBuildingZ = 0;    // the walk's running count, see ZScreenRect::mnZ
+    void    AddRect(const ZScreenRect& screenRect, int32_t nZ);                 // these under mScreenRectListMutex
+    void    Composite(const ZScreenRect& sr, const ZRect& rPart);
+    static std::array<ZRect, 4> CornerRects(const ZRect& rWindow, int64_t nRadius);
+    void    PaintCorners(ZBuffer* pDst, const ZShadowCaster& caster, const ZRect& rArea, const ZPoint& dstOffset);
     void    PaintShadows(ZBuffer* pDst, const ZScreenRect& sr, const ZRect& rAbs, const ZPoint& dstOffset);   // under mScreenRectListMutex
     bool                mbVisibilityNeedsComputing;
     bool                mbRenderingEnabled;
