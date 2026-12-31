@@ -279,7 +279,7 @@ namespace ZGUI
                     nHead--;
                 while (Inside(nTail))
                     nTail++;
-                sFit = s.substr(0, nHead) + "\xE2\x80\xA6" + s.substr(nTail);
+                sFit = s.substr(0, nHead) + "..." + s.substr(nTail);
                 if (TextW(sFit, role, -1, nPct) <= nMaxW)
                     break;
             }

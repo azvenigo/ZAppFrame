@@ -23,6 +23,7 @@ public:
     bool        OnMouseDownL(int64_t x, int64_t y);
     bool        OnMouseUpL(int64_t x, int64_t y);
     bool        OnMouseMove(int64_t x, int64_t y);
+    bool        OnMouseOut();
     bool        OnMouseWheel(int64_t x, int64_t y, int64_t nDelta);
 
     bool        HandleMessage(const ZMessage& message);
@@ -34,10 +35,12 @@ public:
     // The editor alone, for another window to hold as a child (an app's settings page): no title, no
     // OK/Cancel, its parent's ground showing through, and no keys of its own, so Esc and Enter reach
     // the parent. There is no OK to wait for, so each finished edit (a drag let go, a scheme, Reset, a
-    // complete hex value) posts sOnChangeMessage. Give it EmbeddedHeight() for the width it gets.
+    // complete hex value) posts sOnChangeMessage. Give it EmbeddedHeight() for the width it gets; with
+    // less, its rows and its color square get shorter.
     static ZWinPaletteDialog* CreateEmbedded(ZGUI::tColorMap* pColorMap, const std::string& sOnChangeMessage, bool bLockAlpha = false);
     static int64_t EmbeddedMinWidth();
     static int64_t EmbeddedHeight(const ZGUI::tColorMap* pColorMap, int64_t nWidth);
+    void        ColorsReplaced();       // the map was written from outside: the picker takes the selected color's new value
 
     void        ComputeLooks();
     bool        OnKeyDown(uint32_t key);

@@ -96,12 +96,14 @@ struct ZWinMenu::MenuColumn
     {
         const D::Metrics m(D::Measure());
         int64_t nTextW = 0, nKeyW = 0;
+        bool bPlaces = false;
         for (const Item& item : items)
         {
             int64_t w = D::TextW(item.sText, ZGUI::kTextBody);
             int64_t wKey = item.sKey.empty() ? 0 : D::TextW(item.sKey, ZGUI::kTextCaption);
             if (!item.sIcon.empty())
             {
+                bPlaces |= wKey > 0;
                 w = std::min(w, MaxPlaceW(m, false));
                 wKey = std::min(wKey, MaxPlaceW(m, true));
             }
@@ -110,7 +112,7 @@ struct ZWinMenu::MenuColumn
             nTextW = std::max(nTextW, w);
             nKeyW = std::max(nKeyW, wKey);
         }
-        const int64_t nW = m.nPad + m.nIcon + m.nPad * 6 / 10 + nTextW + (nKeyW ? m.nPad * 3 + nKeyW : m.nPad) + m.nPad;
+        const int64_t nW = m.nPad + m.nIcon + m.nPad * 6 / 10 + nTextW + (nKeyW ? m.nPad * (bPlaces ? 6 : 3) + nKeyW : m.nPad) + m.nPad;
 
         auto Height = [&]() { return RowTop((int64_t)items.size()) + m.nPad / 2 + 1; };
         nPct = 100;

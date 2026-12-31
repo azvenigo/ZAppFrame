@@ -352,10 +352,9 @@ void ZWinPaletteDialog::SelectSV(int64_t x, int64_t y)
     else if (y > mrSVArea.Height())
         y = mrSVArea.Height();
 
-    double fScalar = 1023.0 / (double)mrSVArea.Height();
-
-    mCurS = (uint32_t)(x * fScalar);
-    mCurV = (uint32_t)(y * fScalar);
+    // Not always square: see ComputeAreas.
+    mCurS = (uint32_t)(x * 1023.0 / (double)mrSVArea.Width());
+    mCurV = (uint32_t)(y * 1023.0 / (double)mrSVArea.Height());
     UpdatePalette();
     UpdateTextEdit();
 }
@@ -566,6 +565,17 @@ bool ZWinPaletteDialog::OnMouseMove(int64_t x, int64_t y)
     return ZWinDialog::OnMouseMove(x, y);
 }
 
+bool ZWinPaletteDialog::OnMouseOut()
+{
+    if (mnHoverScheme >= 0)
+    {
+        mnHoverScheme = -1;
+        Invalidate();
+    }
+
+    return ZWinDialog::OnMouseOut();
+}
+
 bool ZWinPaletteDialog::OnMouseWheel(int64_t x, int64_t y, int64_t nDelta)
 {
     return ZWinDialog::OnMouseWheel(x, y, nDelta);
@@ -693,8 +703,8 @@ bool ZWinPaletteDialog::Paint()
     }
 
 
-    double fScalar = 1023.0/(double)mrSVArea.Height();
-
+    const double fScalar = 1023.0 / (double)mrSVArea.Height();
+    const double fScalarS = 1023.0 / (double)mrSVArea.Width();
 
     // A thin flat outline, matching the cards. The interior is the card surface these sit on; the gradients
     // below overwrite it.
@@ -710,8 +720,8 @@ bool ZWinPaletteDialog::Paint()
     rSVOutline.Inflate(kControlOutlinePx, kControlOutlinePx);
     mpSurface->DrawRoundedOutline(rSVOutline, nBorder, nCardSurface, ZGUI::CornerRadius());
 
-    mpSurface->FillRounded(mrSVArea, nFillRadius, [fScalar, nCurH](int64_t x, int64_t y) {
-        return COL::AHSV_To_ARGB(0xff, nCurH, (uint32_t)(x * fScalar), (uint32_t)(y * fScalar));
+    mpSurface->FillRounded(mrSVArea, nFillRadius, [fScalar, fScalarS, nCurH](int64_t x, int64_t y) {
+        return COL::AHSV_To_ARGB(0xff, nCurH, (uint32_t)(x * fScalarS), (uint32_t)(y * fScalar));
     });
 
 
@@ -752,7 +762,7 @@ bool ZWinPaletteDialog::Paint()
 
 
     // Small ringed markers: a dark ring behind a white fill.
-    ZPoint svCur((int64_t) (mrSVArea.left + mCurS / fScalar), (int64_t)(mrSVArea.top +mCurV / fScalar));
+    ZPoint svCur((int64_t) (mrSVArea.left + mCurS / fScalarS), (int64_t)(mrSVArea.top +mCurV / fScalar));
     mpSurface->DrawCircle(svCur, 6, kThumbRing);
     mpSurface->DrawCircle(svCur, 4, kThumbFill);
 
@@ -878,9 +888,11 @@ void ZWinPaletteDialog::ComputeAreas()
     ZRect rContentInner(mrAdjustCardArea.left + m.nCardPadding, mrAdjustCardArea.top + m.nHeaderHeight + m.nCardPadding,
                          mrAdjustCardArea.right - m.nCardPadding, mrAdjustCardArea.bottom - m.nCardPadding);
 
-    mrSVArea.Set(rContentInner.left, rContentInner.top, rContentInner.left + m.nHSVSide, rContentInner.top + m.nHSVSide);
-    mrHArea.Set(mrSVArea.right + m.nBarGap, rContentInner.top, mrSVArea.right + m.nBarGap + m.nBarWidth, rContentInner.top + m.nHSVSide);
-    mrAArea.Set(mrHArea.right + m.nBarGap, rContentInner.top, mrHArea.right + m.nBarGap + m.nBarWidth, rContentInner.top + m.nHSVSide);
+    // A square, unless the card was cut short: then as tall as what is left over the hex field.
+    const int64_t nControlsBottom = rContentInner.top + std::clamp<int64_t>(rContentInner.Height() - m.nControlsGap - m.nHexFieldHeight, m.nBarWidth, m.nHSVSide);
+    mrSVArea.Set(rContentInner.left, rContentInner.top, rContentInner.left + m.nHSVSide, nControlsBottom);
+    mrHArea.Set(mrSVArea.right + m.nBarGap, rContentInner.top, mrSVArea.right + m.nBarGap + m.nBarWidth, nControlsBottom);
+    mrAArea.Set(mrHArea.right + m.nBarGap, rContentInner.top, mrHArea.right + m.nBarGap + m.nBarWidth, nControlsBottom);
 
     // Anchored to rContentInner.bottom, not stacked below the SV square, so there's no gap left over even
     // if nCardBottom got clamped on a small dialog. It ends at the hue bar: an 8-digit hex value doesn't
@@ -937,7 +949,7 @@ void ZWinPaletteDialog::ComputeAreas()
     if (mpColorMap && mpColorMap->size() > 0)
     {
         mnPaletteEntryHeight = mrPaletteEntryArea.Height() / (int64_t)mpColorMap->size();
-        limit<int64_t>(mnPaletteEntryHeight, nRowMin, nRowMax);
+        limit<int64_t>(mnPaletteEntryHeight, m.nRowFontHeight, nRowMax);    // under nRowMin only in a card cut short
     }
     else
     {
@@ -1025,6 +1037,11 @@ bool ZWinPaletteDialog::HandleMessage(const ZMessage& message)
     }
 
     return ZWinDialog::HandleMessage(message);
+}
+
+void ZWinPaletteDialog::ColorsReplaced()
+{
+    SelectPaletteIndex(mnSelectingColorIndex);
 }
 
 void ZWinPaletteDialog::Changed()
