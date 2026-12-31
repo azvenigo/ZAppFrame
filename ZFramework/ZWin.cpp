@@ -879,11 +879,16 @@ bool ZWin::ComputeVisibility()
     {
         SizePresented();
         const int64_t nCorners = std::min<int64_t>(mnCornerRadius, std::min(mAreaAbsolute.Width(), mAreaAbsolute.Height()) / 2);
+        std::vector<ZRect> seeThrough;
+        for (const ZRect& r : mSeeThrough)
+            seeThrough.push_back(r.OffsetRect(ZPoint(mAreaAbsolute.left, mAreaAbsolute.top)));
         ZRect rShown(mAreaAbsolute);
         if (srVisibleIn.Width() <= 0 || rShown.Intersect(srVisibleIn))
         {
             ZScreenRect sr(mpPresented, rShown, ZPoint(rShown.left - mAreaAbsolute.left, rShown.top - mAreaAbsolute.top));
-            if (nCorners > 0)
+            if (!seeThrough.empty())
+                gpGraphicSystem->GetScreenBuffer()->AddSeeThroughAndComputeVisibility(sr, seeThrough);
+            else if (nCorners > 0)
                 gpGraphicSystem->GetScreenBuffer()->AddRoundedAndComputeVisibility(sr, mAreaAbsolute, nCorners);
             else
                 gpGraphicSystem->GetScreenBuffer()->AddScreenRectAndComputeVisibility(sr);
@@ -904,7 +909,9 @@ bool ZWin::ComputeVisibility()
             gpGraphicSystem->GetScreenBuffer()->AddShadowCaster(mpDropShadow, rShadow, ARGB_A(mDropShadowCol), srVisibleIn);
         }
 
-        if (nCorners > 0)
+        if (!seeThrough.empty())
+            gpGraphicSystem->GetScreenBuffer()->AddSeeThrough(mpPresented, mAreaAbsolute, seeThrough, srVisibleIn);
+        else if (nCorners > 0)
             gpGraphicSystem->GetScreenBuffer()->AddCorners(mpPresented, mAreaAbsolute, nCorners, srVisibleIn);
     }
 

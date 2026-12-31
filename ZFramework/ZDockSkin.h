@@ -57,6 +57,7 @@ namespace ZGUI
         };
         Metrics     Measure();
         int64_t     KeyRadius();     // a key's corners, in docked panels and dialogs alike: square in Dock, a little under a card's in Studio
+        int64_t     FloatingRadius();    // of a card over other windows, for ZWin::SetCornerRadius
 
         struct Colors
         {
@@ -89,7 +90,9 @@ namespace ZGUI
         int64_t     TextPoints(eTextRole role);
         int64_t     TextPx(eTextRole role);
         ZGUI::Style Text(eTextRole role, uint32_t nCol, ePosition pos = LC, int64_t nWeight = -1, int64_t nPct = 100);    // nPct scales the role's size
+        int64_t     TextW(const std::string& s, eTextRole role, int64_t nWeight = -1, int64_t nPct = 100);
         std::string Fit(const std::string& s, tZFontPtr pFont, int64_t nMaxW);     // ellipsized to fit
+        std::string FitMiddle(const std::string& s, eTextRole role, int64_t nPct, int64_t nMaxW);  // loses its middle instead: a path's end says more
         int64_t     DrawLabel(ZBuffer* pDst, const std::string& s, const ZRect& r, eTextRole role, uint32_t nCol, ePosition pos = LC, int64_t nWeight = -1, int64_t nPct = 100);   // returns the width drawn
 
         // A themable icon by name (see IconPaths in ZDockSkin.cpp), rendered once per size and color.

@@ -87,6 +87,7 @@ ZWinDebugConsole.h    ZWinDebugConsole.cpp
 ZWinRichDoc.h         ZWinRichDoc.cpp
 ZWinImage.h           ZWinImage.cpp
 ZWinKeyHints.h        ZWinKeyHints.cpp
+ZWinMenu.h            ZWinMenu.cpp
 ZMainWin.h            ZMainWin.cpp
 ZWinPanel.h           ZWinPanel.cpp
 ZWinSlider.h          ZWinSlider.cpp

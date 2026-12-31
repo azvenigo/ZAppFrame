@@ -222,6 +222,11 @@ public:
     // the pixels the arc goes through are blended from it. For one that floats over others. 0 is square.
     void                    SetCornerRadius(int64_t nRadius);
 
+    // The parts of the window (in its own coordinates) where whatever is behind it shows, as far as the
+    // alpha of the pixels it paints there lets it. For one whose outline isn't a rectangle; the rest of it
+    // is still opaque. Call it before the window is added.
+    void                    SetSeeThrough(const std::vector<ZRect>& areas) { mSeeThrough = areas; }
+
     // Lays a col over the whole of the app behind this window while it is up, for a dialog that wants the
     // eye to itself. Its alpha is how strong; 0 turns it off. rExcept, in screen space, is left as it is,
     // with a line of nRingCol around it: one part of the app pointed out while the rest steps back.
@@ -300,6 +305,7 @@ protected:
     float                   mDropShadowRadius = 0.0f;
     tZBufferPtr             mpDropShadow;       // the mask, for the size it was last rendered at
     std::atomic<int64_t>    mnCornerRadius = 0;
+    std::vector<ZRect>      mSeeThrough;
     uint32_t                mDimBehindCol = 0;
     ZRect                   mrDimExcept;
     uint32_t                mDimRingCol = 0;

@@ -270,13 +270,19 @@ int32_t ZScreenBuffer::RenderVisibleRects()
 #endif
 
     // A rounded window that repainted has new pixels in its corners as well, and those are laid over the
-    // windows behind.
+    // windows behind. So are a see-through one's.
     for (auto& caster : mShadowList)
     {
-        if (caster.mnCorners == 0 || std::find(repainted.begin(), repainted.end(), caster.mpShadow.get()) == repainted.end())
+        if ((caster.mnCorners == 0 && caster.seeThrough.empty()) || std::find(repainted.begin(), repainted.end(), caster.mpShadow.get()) == repainted.end())
             continue;
 
-        for (const ZRect& rCorner : CornerRects(caster.mrDest, caster.mnCorners))
+        std::vector<ZRect> parts(caster.seeThrough);
+        if (caster.mnCorners > 0)
+        {
+            const auto corners = CornerRects(caster.mrDest, caster.mnCorners);
+            parts.assign(corners.begin(), corners.end());
+        }
+        for (const ZRect& rCorner : parts)
         {
             for (auto& sr : mScreenRectList)
             {
@@ -561,6 +567,40 @@ void ZScreenBuffer::AddRoundedAndComputeVisibility(const ZScreenRect& screenRect
     }
 }
 
+// All but those areas, likewise. AddSeeThrough has what goes there.
+void ZScreenBuffer::AddSeeThroughAndComputeVisibility(const ZScreenRect& screenRect, const std::vector<ZRect>& areas)
+{
+    if (!mbRenderingEnabled)
+        return;
+
+    std::vector<ZRect> solid{ screenRect.mrDest };
+    for (const ZRect& rArea : areas)
+    {
+        std::vector<ZRect> left;
+        for (const ZRect& r : solid)
+        {
+            ZRect rHole(r);
+            if (!rHole.Intersect(rArea))
+            {
+                left.push_back(r);
+                continue;
+            }
+            for (const ZRect& rBand : { ZRect(r.left, r.top, r.right, rHole.top), ZRect(r.left, rHole.bottom, r.right, r.bottom),
+                                        ZRect(r.left, rHole.top, rHole.left, rHole.bottom), ZRect(rHole.right, rHole.top, r.right, rHole.bottom) })
+            {
+                if (rBand.right > rBand.left && rBand.bottom > rBand.top)
+                    left.push_back(rBand);
+            }
+        }
+        solid.swap(left);
+    }
+
+    const std::lock_guard<std::mutex> surfaceLock(mScreenRectListMutex);
+    const int32_t nZ = ++mnBuildingZ;
+    for (const ZRect& r : solid)
+        AddRect(ZScreenRect(screenRect.mpSourceBuffer, r, ZPoint(screenRect.mSourcePt.x + r.left - screenRect.mrDest.left, screenRect.mSourcePt.y + r.top - screenRect.mrDest.top)), nZ);
+}
+
 void ZScreenBuffer::AddRect(const ZScreenRect& screenRect, int32_t nZ)
 {
     // The new rect goes on top of all previous ones (painter's algorithm).
@@ -761,6 +801,12 @@ void ZScreenBuffer::AddCorners(tZBufferPtr pFrame, const ZRect& rWindow, int64_t
     mBuildingShadows.push_back(ZShadowCaster{ pFrame, rWindow, 0xff, mnBuildingZ, rClip, nRadius });
 }
 
+void ZScreenBuffer::AddSeeThrough(tZBufferPtr pFrame, const ZRect& rWindow, const std::vector<ZRect>& areas, const ZRect& rClip)
+{
+    const std::lock_guard<std::mutex> surfaceLock(mScreenRectListMutex);
+    mBuildingShadows.push_back(ZShadowCaster{ pFrame, rWindow, 0xff, mnBuildingZ, rClip, 0, areas });
+}
+
 std::array<ZRect, 4> ZScreenBuffer::CornerRects(const ZRect& r, int64_t n)
 {
     return { ZRect(r.left, r.top, r.left + n, r.top + n), ZRect(r.right - n, r.top, r.right, r.top + n),
@@ -795,6 +841,35 @@ void ZScreenBuffer::PaintCorners(ZBuffer* pDst, const ZShadowCaster& caster, con
                 const uint32_t nCol = pFrame->GetPixel(x - rWindow.left, y - rWindow.top);
                 const int64_t px = x + dstOffset.x, py = y + dstOffset.y;
                 pDst->SetPixel(px, py, fCoverage >= 1.0 ? nCol : COL::AlphaBlend_Col2Alpha(nCol, pDst->GetPixel(px, py), (uint32_t)(fCoverage * 255.0 + 0.5)));
+            }
+        }
+    }
+}
+
+// The window's own pixels there, as much of each as its alpha says, over what is behind it.
+void ZScreenBuffer::PaintSeeThrough(ZBuffer* pDst, const ZShadowCaster& caster, const ZRect& rArea, const ZPoint& dstOffset)
+{
+    ZBuffer* pFrame = caster.mpShadow.get();
+    const std::lock_guard<std::recursive_mutex> frameLock(pFrame->GetMutex());
+    const ZRect& rWindow = caster.mrDest;
+    if (pFrame->mRenderState == ZBuffer::kBusy_SkipRender || pFrame->GetArea().Width() != rWindow.Width() || pFrame->GetArea().Height() != rWindow.Height())
+        return;     // as in PaintCorners
+
+    for (const ZRect& rPart : caster.seeThrough)
+    {
+        ZRect r(rArea);
+        if (!r.Intersect(rPart))
+            continue;
+        for (int64_t y = r.top; y < r.bottom; y++)
+        {
+            for (int64_t x = r.left; x < r.right; x++)
+            {
+                const uint32_t nCol = pFrame->GetPixel(x - rWindow.left, y - rWindow.top);
+                const uint32_t nAlpha = ARGB_A(nCol);
+                if (nAlpha == 0)
+                    continue;
+                const int64_t px = x + dstOffset.x, py = y + dstOffset.y;
+                pDst->SetPixel(px, py, nAlpha == 255 ? nCol : COL::AlphaBlend_Col2Alpha(nCol, pDst->GetPixel(px, py), nAlpha));
             }
         }
     }
@@ -849,6 +924,11 @@ void ZScreenBuffer::PaintShadows(ZBuffer* pDst, const ZScreenRect& sr, const ZRe
         if (caster.mnCorners > 0)
         {
             PaintCorners(pDst, caster, rArea, dstOffset);
+            continue;
+        }
+        if (!caster.seeThrough.empty())
+        {
+            PaintSeeThrough(pDst, caster, rArea, dstOffset);
             continue;
         }
 

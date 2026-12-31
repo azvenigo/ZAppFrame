@@ -5,9 +5,11 @@
 #include "ZMainWin.h"
 #include "ZWinBtn.h"
 #include "ZWinList.h"
+#include "ZWinMenu.h"
 #include "ZWinRichDoc.h"
 #include "ZWinSlider.h"
 #include "ZWinText.h"
+#include "ZDockSkin.h"
 #include "ZFont.h"
 #include "ZGUIStyle.h"
 #include "ZMessageSystem.h"
@@ -25,6 +27,8 @@
 #include <vector>
 
 using namespace std;
+
+namespace D = ZGUI::Dock;
 
 const char* gpAppName = "ZAppFrameShowcase";
 
@@ -624,6 +628,7 @@ It has **bold**, *italic*, keys like `Ctrl+C`, pictures, tables and links.
 |---|---|
 | Fonts | One typeface from large to 8 pixels |
 | Controls | List box, drop-downs, sliders, switches, text entry, buttons |
+| Menus | Drop-down and right-click menus, and a panel whose rows open sidecars |
 | Lines | Sums kept as floats, turned into pixels each frame |
 | Spheres | Lit spheres |
 | Cube | Polygons with a texture |
@@ -1002,6 +1007,225 @@ private:
 };
 
 
+// ZWinMenu: a menu bar, a right-click menu, and a panel whose rows open their choices as a sidecar.
+class MenusWin : public ZWin
+{
+public:
+    MenusWin()
+    {
+        msWinName = "menus";
+        mbAcceptsCursorMessages = true;
+        mIdleSleepMS = 50;
+    }
+
+    // Its title or row stays lit until the menu is gone.
+    bool Process() override
+    {
+        if ((mnTitle < 0 && mnRow < 0) || ZWinMenu::Up())
+            return false;
+        mnTitle = mnRow = -1;
+        Invalidate();
+        return true;
+    }
+
+    bool Paint() override
+    {
+        if (!PrePaintCheck())
+            return false;
+        const lock_guard<recursive_mutex> lock(mpSurface->GetMutex());
+        const D::Colors c(D::Palette());
+        const D::Metrics m(D::Measure());
+        mpSurface->Fill(c.frame);
+
+        for (int64_t i = 0; i < kTitles; i++)
+        {
+            const ZRect r(TitleRect(i));
+            if (i == mnTitle)
+                D::Hovered(mpSurface.get(), r);
+            D::DrawLabel(mpSurface.get(), kTitleNames[i], r, ZGUI::kTextBody, c.text, ZGUI::C);
+        }
+
+        const ZRect rPanel(PanelRect());
+        D::Card(mpSurface.get(), rPanel, c.panel);
+        if (!D::Studio())
+            D::Outline(mpSurface.get(), rPanel, c.border);
+        D::DrawLabel(mpSurface.get(), "Export image", ZRect(rPanel.left + m.nPad * 2, rPanel.top + m.nPad, rPanel.right, rPanel.top + m.nPad + m.nHeader), ZGUI::kTextBody, c.title, ZGUI::LC, 700);
+        for (int64_t i = 0; i < kRows; i++)
+        {
+            const ZRect r(RowRect(i));
+            const bool bOpen = i == mnRow;
+            D::DrawLabel(mpSurface.get(), kRowSpecs[i].pName, r, ZGUI::kTextBody, bOpen ? c.accent : c.text, ZGUI::LC);
+            D::DrawIcon(mpSurface.get(), OpensDown() ? "chev_d" : "chev_r", ZRect(r.right - m.nIcon, r.top, r.right, r.bottom), bOpen ? c.accent : c.dim, m.nIcon * 85 / 100);
+            D::DrawLabel(mpSurface.get(), kRowSpecs[i].choices[mChoice[i]], ZRect(r.left, r.top, r.right - m.nIcon - m.nPad / 2, r.bottom), ZGUI::kTextCaption, bOpen ? c.accent : c.dim, ZGUI::RC);
+            D::Hairline(mpSurface.get(), r.left, r.bottom - 1, r.right - 1, r.bottom - 1, c.border);
+        }
+
+        D::DrawLabel(mpSurface.get(), "Right-click for a menu", ZRect(rPanel.right + m.nPad * 2, mAreaLocal.bottom - m.nRow, mAreaLocal.right - m.nPad * 2, mAreaLocal.bottom), ZGUI::kTextCaption, c.faint, ZGUI::RC);
+        return ZWin::Paint();
+    }
+
+    bool OnMouseDownL(int64_t x, int64_t y) override
+    {
+        for (int64_t i = 0; i < kTitles; i++)
+        {
+            if (TitleRect(i).PtInRect(x, y))
+                OpenTitle(i);
+        }
+        for (int64_t i = 0; i < kRows; i++)
+        {
+            if (RowRect(i).PtInRect(x, y))
+                OpenRow(i);
+        }
+        return true;
+    }
+
+    bool OnMouseDownR(int64_t x, int64_t y) override
+    {
+        ZWinMenu::Show(ViewItems(), LocalToAbs(ZRect(x, y, x + 1, y + 1)));
+        return true;
+    }
+
+    bool HandleMessage(const ZMessage& message) override
+    {
+        const string sType(message.GetType());
+        const int64_t n = message.HasParam("n") ? stoll(message.GetParam("n")) : 0;
+        if (sType == "open_title")
+            OpenTitle(n);
+        else if (sType == "open_row")
+            OpenRow(n);
+        else if (sType == "choose")
+            mChoice[stoll(message.GetParam("row"))] = n;
+        else if (sType == "skin")
+        {
+            D::gSkinChoice = (D::eSkin)n;
+            gMessageSystem.Post("{theme_changed}");
+        }
+        else if (sType == "scheme")
+        {
+            ZGUI::ApplyScheme(gAppPalette.mColorMap, ZGUI::GetSchemes()[n]);
+            gMessageSystem.Post("{theme_changed}");
+        }
+        else if (sType == "animate")
+        {
+            gbAnimate = !gbAnimate;
+            gMessageSystem.Post("{invalidate;target=controls}");
+        }
+        else
+            return ZWin::HandleMessage(message);
+        Invalidate();
+        return true;
+    }
+
+private:
+    typedef ZWinMenu::Item tItem;
+
+    struct RowSpec
+    {
+        const char*     pName;
+        vector<string>  choices;
+    };
+    inline static const RowSpec kRowSpecs[] =
+    {
+        { "Format",         { "JPEG", "PNG", "WebP" } },
+        { "Long edge",      { "Original", "3840 px", "2400 px", "1600 px" } },
+        { "Color profile",  { "sRGB", "Display P3", "Adobe RGB" } },
+        { "Choices open",   { "Right", "Below" } },
+    };
+    static const int64_t kRows = 4;
+    inline static const char* kTitleNames[] = { "App", "View" };
+    static const int64_t kTitles = 2;
+
+    bool OpensDown() const { return mChoice[3] == 1; }
+
+    ZRect TitleRect(int64_t i) const
+    {
+        const D::Metrics m(D::Measure());
+        int64_t x = m.nPad;
+        for (int64_t j = 0; j < i; j++)
+            x += D::TextW(kTitleNames[j], ZGUI::kTextBody) + m.nPad * 3;
+        return ZRect(x, m.nPad / 2, x + D::TextW(kTitleNames[i], ZGUI::kTextBody) + m.nPad * 3, m.nPad / 2 + m.nMenuBar);
+    }
+
+    ZRect PanelRect() const
+    {
+        const D::Metrics m(D::Measure());
+        const int64_t y = m.nPad + m.nMenuBar;
+        return ZRect(m.nPad * 2, y, m.nPad * 2 + m.nText * 18, y + m.nPad * 2 + m.nHeader + m.nRow * (kRows + 2));      // as tall as the longest of the sidecars
+    }
+
+    ZRect RowRect(int64_t i) const
+    {
+        const D::Metrics m(D::Measure());
+        const ZRect r(PanelRect());
+        const int64_t y = r.top + m.nPad + m.nHeader + m.nRow * i;
+        return ZRect(r.left + m.nPad * 2, y, r.right - m.nPad * 2, y + m.nRow);
+    }
+
+    static tItem Pick(const string& sText, const string& sMessage, bool bChecked = false)
+    {
+        tItem item;
+        item.sText = sText;
+        item.sMessage = sMessage;
+        item.bChecked = bChecked;
+        return item;
+    }
+
+    static vector<tItem> ViewItems()
+    {
+        tItem skin(Pick("Skin", ""));
+        const pair<const char*, D::eSkin> skins[] = { { "Studio", D::kSkinStudio }, { "Dock", D::kSkinDock } };
+        for (const auto& [pName, eSkin] : skins)
+            skin.sub.push_back(Pick(pName, "{skin;target=menus;n=" + to_string(eSkin) + "}", D::Skin() == eSkin));
+
+        tItem theme(Pick("Theme", ""));
+        const auto& schemes = ZGUI::GetSchemes();
+        const int64_t nScheme = ZGUI::FindSchemeIndex(gAppPalette.mColorMap);
+        for (int64_t i = 0; i < (int64_t)schemes.size(); i++)
+            theme.sub.push_back(Pick(schemes[i].name, "{scheme;target=menus;n=" + to_string(i) + "}", i == nScheme));
+
+        return { skin, theme, tItem(), Pick("Animate", "{animate;target=menus}", gbAnimate) };
+    }
+
+    void OpenTitle(int64_t n)
+    {
+        vector<tItem> items(ViewItems());
+        if (n == 0)
+        {
+            items = { Pick("Colors...", "{show_app_palette}"), Pick("Full screen", "{toggle_fullscreen}"), tItem(), Pick("Quit", "{quit_app_confirmed}") };
+            items[0].sIcon = "adjust";
+            items[1].sIcon = "fullscreen";
+        }
+
+        ZWinMenu::tBar bar;
+        for (int64_t i = 0; i < kTitles; i++)
+            bar.push_back({ LocalToAbs(TitleRect(i)), "{open_title;target=menus;n=" + to_string(i) + "}" });
+        mnTitle = n;
+        ZWinMenu::Show(items, bar[n].rAbs, bar, n);
+        Invalidate();
+    }
+
+    void OpenRow(int64_t n)
+    {
+        vector<tItem> items;
+        items.push_back(Pick(kRowSpecs[n].pName, ""));
+        items[0].bHeading = true;
+        for (int64_t i = 0; i < (int64_t)kRowSpecs[n].choices.size(); i++)
+            items.push_back(Pick(kRowSpecs[n].choices[i], "{choose;target=menus;row=" + to_string(n) + ";n=" + to_string(i) + "}", i == mChoice[n]));
+
+        ZWinMenu::tBar rows;
+        for (int64_t i = 0; i < kRows; i++)
+            rows.push_back({ LocalToAbs(RowRect(i)), "{open_row;target=menus;n=" + to_string(i) + "}" });
+        mnRow = n;
+        ZWinMenu::ShowSidecar(items, LocalToAbs(PanelRect()), rows, n, OpensDown() ? ZWinMenu::kBottom : ZWinMenu::kRight);
+        Invalidate();
+    }
+
+    int64_t     mChoice[kRows] = { 0, 2, 0, 0 };
+    int64_t     mnTitle = -1;       // whose menu is open
+    int64_t     mnRow = -1;         // and whose sidecar
+};
+
+
 // Lays the windows out, and again whenever the app's window changes size.
 class GridWin : public ZWin
 {
@@ -1019,7 +1243,8 @@ public:
             return false;
 
         Add(new DocWin(), ZRect(0, 0, 1, 2));
-        Add(new FontsTile(ZRect(1, 0, 3, 2)));
+        Add(new FontsTile(ZRect(1, 0, 3, 1)));
+        Add(new MenusWin(), ZRect(1, 1, 3, 2));
         Add(new ControlsWin(), ZRect(3, 0, 5, 1));
         Add(new LinesTile(ZRect(3, 1, 4, 2)));
         Add(new SpheresTile(ZRect(4, 1, 5, 2)));
@@ -1101,6 +1326,7 @@ void CreateWindows()
 {
     // Fonts are otherwise saved to disk complete, which is quicker the next time but not when trying one after another.
     gpFontSystem->SetCaching(false);
+    D::gSkinChoice = D::kSkinStudio;
 
     GridWin* pGrid = new GridWin();
     pGrid->SetArea(grFullArea);

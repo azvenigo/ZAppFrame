@@ -7,6 +7,7 @@
 #include "ZInput.h"
 #include "ZGraphicSystem.h"
 #include "ZScreenBuffer.h"
+#include "ZWinMenu.h"
 
 
 using namespace std;
@@ -128,9 +129,6 @@ bool ZWinLabel::Paint()
 }
 
 
-void (*gpTextEditMenuShow)(ZWinTextEdit* pEdit, const ZRect& rAnchorAbs) = nullptr;
-bool (*gpTextEditMenuUp)() = nullptr;
-
 ZWinTextEdit::ZWinTextEdit(string* pText)
 {
     ZASSERT(pText);
@@ -199,15 +197,15 @@ bool ZWinTextEdit::OnMouseDownL(int64_t x, int64_t y)
 
 bool ZWinTextEdit::OnMouseDownR(int64_t x, int64_t y)
 {
-    if (!gpTextEditMenuShow)
-        return ZWin::OnMouseDownR(x, y);
-
     if (gInput.keyboardFocusWin != this)
         SetFocus();
     BeginEditing();
 
     mbMenuUp = true;
-    gpTextEditMenuShow(this, LocalToAbs(ZRect(x, y, x, y)));
+    ZWinMenu::Item copy{ "Copy", PlatformText("Ctrl+C"), ZMessage("textedit_copy", this) };
+    copy.bEnabled = HasSelection();
+    const ZWinMenu::Item all{ "Select All", PlatformText("Ctrl+A"), ZMessage("textedit_selectall", this) };
+    ZWinMenu::Show({ copy, all }, LocalToAbs(ZRect(x, y, x, y)));
     return true;
 }
 
@@ -230,7 +228,7 @@ bool ZWinTextEdit::HandleMessage(const ZMessage& message)
 
 bool ZWinTextEdit::MenuUp()
 {
-    if (mbMenuUp && !(gpTextEditMenuUp && gpTextEditMenuUp()))
+    if (mbMenuUp && !ZWinMenu::Up())
         mbMenuUp = false;
     return mbMenuUp;
 }

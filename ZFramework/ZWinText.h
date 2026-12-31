@@ -45,13 +45,7 @@ class ZWinTextEdit;
 
 void AppendUTF8(std::string& s, uint32_t nCodepoint);
 
-// Right-click on a text edit: the framework has no menu of its own, so the app shows one. Show gets the box
-// and where the click was (absolute), and for each item picked posts "textedit_copy" or
-// "textedit_selectall" to the box. Up says whether that menu is still open, so the box keeps its selection
-// while the menu has the keyboard. Unset, right-click does nothing.
-extern void (*gpTextEditMenuShow)(ZWinTextEdit* pEdit, const ZRect& rAnchorAbs);
-extern bool (*gpTextEditMenuUp)();
-
+// Right-click has a menu: Copy and Select All.
 class ZWinTextEdit : public ZWin
 {
 public:

@@ -170,6 +170,11 @@ namespace ZGUI
             return Studio() ? std::max<int64_t>(3, Measure().nRadius - 1) : 0;
         }
 
+        int64_t FloatingRadius()
+        {
+            return Studio() ? Measure().nRadius : 0;
+        }
+
         Colors Palette()
         {
             Colors c;
@@ -237,6 +242,11 @@ namespace ZGUI
             return ZGUI::Style(ZFontParams(kFace, TextPoints(role) * nPct / 100, nWeight < 0 ? TextWeight(role) : nWeight), ZTextLook(ZTextLook::kNormal, nCol, nCol), pos);
         }
 
+        int64_t TextW(const string& s, eTextRole role, int64_t nWeight, int64_t nPct)
+        {
+            return Text(role, 0, LC, nWeight, nPct).Font()->StringWidth(s);
+        }
+
         string Fit(const string& s, tZFontPtr pFont, int64_t nMaxW)
         {
             if (!pFont || pFont->StringWidth(s) <= nMaxW)
@@ -252,6 +262,28 @@ namespace ZGUI
                     sFit.pop_back();
             }
             return sFit + kEllipsis;
+        }
+
+        string FitMiddle(const string& s, eTextRole role, int64_t nPct, int64_t nMaxW)
+        {
+            if (TextW(s, role, -1, nPct) <= nMaxW)
+                return s;
+
+            auto Inside = [&s](size_t n) { return n < s.size() && ((unsigned char)s[n] & 0xC0) == 0x80; };     // within a UTF-8 character
+            string sFit;
+            for (size_t nKeep = s.size() - 1; nKeep > 0; nKeep--)
+            {
+                size_t nHead = nKeep / 3;
+                size_t nTail = s.size() - (nKeep - nHead);
+                while (nHead > 0 && Inside(nHead))
+                    nHead--;
+                while (Inside(nTail))
+                    nTail++;
+                sFit = s.substr(0, nHead) + "\xE2\x80\xA6" + s.substr(nTail);
+                if (TextW(sFit, role, -1, nPct) <= nMaxW)
+                    break;
+            }
+            return sFit;
         }
 
         int64_t DrawLabel(ZBuffer* pDst, const string& s, const ZRect& r, eTextRole role, uint32_t nCol, ePosition pos, int64_t nWeight, int64_t nPct)
