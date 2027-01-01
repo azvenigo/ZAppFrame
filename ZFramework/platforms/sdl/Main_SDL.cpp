@@ -26,6 +26,7 @@
 #include "ZTickManager.h"
 #include "ZGraphicSystem.h"
 #include "ZScreenBuffer.h"
+#include "ZOneInstance.h"
 #include "ZScreens.h"
 #include "ZX11Monitors.h"
 #include "ZFramePerf.h"
@@ -693,10 +694,12 @@ namespace
 #ifdef _WIN64
     WNDPROC gpSDLWndProc = nullptr;
 
-    // Signing out or shutting down: the process can be ended as soon as this returns, and SDL has no
-    // event for it. The message is sent, not posted, so SDL's message hook doesn't see it either.
-    LRESULT CALLBACK EndSessionWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
+    // What SDL has no event for. These messages are sent, not posted, so its message hook doesn't see them either.
+    LRESULT CALLBACK SentWndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
     {
+        if (message == WM_COPYDATA && ZOneInstance::Received(hWnd, lParam))
+            return TRUE;
+        // Signing out or shutting down: the process can be ended as soon as this returns.
         if (message == WM_ENDSESSION && wParam)
         {
             gbApplicationExiting = true;
@@ -824,7 +827,7 @@ namespace
 #ifdef _WIN64
         ghWnd = (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(gpWindow), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
         gGraphicSystem.SetHWND(ghWnd);
-        gpSDLWndProc = (WNDPROC)SetWindowLongPtrW(ghWnd, GWLP_WNDPROC, (LONG_PTR)&EndSessionWndProc);
+        gpSDLWndProc = (WNDPROC)SetWindowLongPtrW(ghWnd, GWLP_WNDPROC, (LONG_PTR)&SentWndProc);
 #endif
 
         gfPixelDensity = SDL_GetWindowPixelDensity(gpWindow);
@@ -1328,6 +1331,7 @@ namespace
             {
                 // Hidden while it finishes on the way out, or back if it stays after all.
                 const bool bShow = (type == "show_app");
+                ZOneInstance::Listen(bShow);
                 for (ExtraWindow& extra : gExtras)
                 {
                     if (bShow)
@@ -1336,6 +1340,12 @@ namespace
                         SDL_HideWindow(extra.pWindow);
                 }
                 bShow ? SDL_ShowWindow(gpWindow) : SDL_HideWindow(gpWindow);
+            }
+            else if (type == "raise_app")
+            {
+                if (SDL_GetWindowFlags(gpWindow) & SDL_WINDOW_MINIMIZED)
+                    SDL_RestoreWindow(gpWindow);
+                SDL_RaiseWindow(gpWindow);
             }
             else if (type == "set_app_title")
                 SDL_SetWindowTitle(gpWindow, message.GetParam("title").c_str());
@@ -1403,6 +1413,37 @@ SDL_Window* PlatformWindow()
 // The screen buffer's present, for ZScreenBuffer::EndPresent: rClip of it onto the window.
 static bool PresentTo(SDL_Window* pWindow, const ZRect& rRegion, ZScreenBuffer* pScreen, const ZRect& rClip)
 {
+    const auto color = gMonitorColors.find(pWindow ? SDL_GetWindowID(pWindow) : 0);
+    const bool bConvert = color != gMonitorColors.end() && color->second.bConvert;
+
+#ifdef _WIN32
+    // Straight from the screen buffer, half the time of going by way of SDL's surface. Not for a monitor whose
+    // colors are converted, which takes a copy to do it on.
+    HWND hWnd = pWindow && !bConvert ? (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(pWindow), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr) : nullptr;
+    if (HDC dc = hWnd ? GetDC(hWnd) : nullptr)
+    {
+        ZRect rPart(rClip);
+        int nSent = 1;
+        if (rPart.Intersect(pScreen->GetArea()) && rPart.Intersect(rRegion) && rPart.Width() > 0 && rPart.Height() > 0)
+        {
+            // The rows sent are all there is of the bitmap, as far as GDI is told.
+            const int64_t nStride = pScreen->GetArea().Width();
+            BITMAPINFO info = {};
+            info.bmiHeader.biSize = sizeof(info.bmiHeader);
+            info.bmiHeader.biWidth = (LONG)nStride;
+            info.bmiHeader.biHeight = (LONG)-rPart.Height();
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            nSent = SetDIBitsToDevice(dc, (int)(rPart.left - rRegion.left), (int)(rPart.top - rRegion.top), (DWORD)rPart.Width(), (DWORD)rPart.Height(),
+                                      (int)rPart.left, 0, 0, (UINT)rPart.Height(), pScreen->GetPixels() + rPart.top * nStride, &info, DIB_RGB_COLORS);
+        }
+        ReleaseDC(hWnd, dc);
+        if (nSent > 0)
+            return true;
+    }
+#endif
+
     SDL_Surface* pWinSurface = pWindow ? SDL_GetWindowSurface(pWindow) : nullptr;
     if (!pWinSurface)
     {
@@ -1431,8 +1472,7 @@ static bool PresentTo(SDL_Window* pWindow, const ZRect& rRegion, ZScreenBuffer* 
     SDL_DestroySurface(pSrc);
 
     // On the window's own copy: the screen buffer stays sRGB, for whatever is drawn over it next.
-    const auto color = gMonitorColors.find(SDL_GetWindowID(pWindow));
-    if (color != gMonitorColors.end() && color->second.bConvert && (pWinSurface->format == SDL_PIXELFORMAT_XRGB8888 || pWinSurface->format == SDL_PIXELFORMAT_ARGB8888) && SDL_LockSurface(pWinSurface))
+    if (bConvert && (pWinSurface->format == SDL_PIXELFORMAT_XRGB8888 || pWinSurface->format == SDL_PIXELFORMAT_ARGB8888) && SDL_LockSurface(pWinSurface))
     {
         uint32_t* pPixels = (uint32_t*)((uint8_t*)pWinSurface->pixels + (int64_t)dr.y * pWinSurface->pitch) + dr.x;
         color->second.profile.Convert(pPixels, dr.w, dr.h, pWinSurface->pitch);
@@ -1470,6 +1510,8 @@ int main(int argc, char* argv[])
     gLogger.msLogFilename = (userDataPath / kAppName / (string(kAppName) + ".log")).string();
 
     ZFrameworkApp::InitRegistry(userDataPath);
+    if (ZOneInstance::HandOver(argc, argv))
+        return 0;
 
     if (!InitWindow(argc, argv))
         return 1;
@@ -1485,6 +1527,8 @@ int main(int argc, char* argv[])
     gMessageSystem.AddNotification("move_to_screen", &appMessageHandler);
     gMessageSystem.AddNotification("hide_app", &appMessageHandler);
     gMessageSystem.AddNotification("show_app", &appMessageHandler);
+    gMessageSystem.AddNotification("raise_app", &appMessageHandler);
+    ZOneInstance::Listen(true);
 
     uint64_t nTimeStamp = 0;
     uint64_t nLogFlushTimeStamp = gTimer.GetUSSinceEpoch();
@@ -1534,6 +1578,7 @@ int main(int argc, char* argv[])
         }
     }
 
+    ZOneInstance::Listen(false);
     ZFrameworkApp::Shutdown();
     gDebug.Flush();
 

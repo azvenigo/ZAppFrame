@@ -469,11 +469,13 @@ bool ZInput::ShowTooltip(const string& sSource, const ZGUI::Style& style, int64_
         box.style.pad.v = 8;
         box.style.pad.col = 0xffffffff;
         box.style.bgCol &= 0x88ffffff;
-        box.blurBackground = 5.0;
+        box.blurBackground = 9.0;
         box.shadow.col = 0x44000000;
         box.shadow.offset.Set(7, 7);
         box.shadow.radius = 12.0;
         box.sFootnote = sFootnote;
+        if (bDetail)
+            box.style.fp.nWeight = 700;     // the help's title
 
         ZRect rTooltip;
         tZFontPtr pTooltipFont = box.style.Font();
@@ -483,6 +485,7 @@ bool ZInput::ShowTooltip(const string& sSource, const ZGUI::Style& style, int64_
             // is held the help itself, a left-aligned paragraph at a comfortable measure.
             ZGUI::Style& fs = box.footnoteStyle;
             fs = box.style;
+            fs.fp.nWeight = bDetail ? ZGUI::TextWeight(ZGUI::kTextBody) : style.fp.nWeight;
             fs.fp.nScalePoints = fs.fp.nScalePoints * (bDetail ? 78 : 60) / 100;
             const uint32_t nAlpha = bDetail ? 0xf0000000 : 0xa0000000;
             fs.look.colTop = (fs.look.colTop & 0x00ffffff) | nAlpha;

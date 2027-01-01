@@ -4,6 +4,7 @@
 #include "App.h"
 #include "ZMainWin.h"
 #include "ZWinBtn.h"
+#include "ZWinGauge.h"
 #include "ZWinList.h"
 #include "ZWinMenu.h"
 #include "ZWinRichDoc.h"
@@ -1183,7 +1184,7 @@ private:
         for (int64_t i = 0; i < (int64_t)schemes.size(); i++)
             theme.sub.push_back(Pick(schemes[i].name, "{scheme;target=menus;n=" + to_string(i) + "}", i == nScheme));
 
-        return { skin, theme, tItem(), Pick("Animate", "{animate;target=menus}", gbAnimate) };
+        return { skin, theme, tItem(), Pick("Wedges and dials", "{expand;target=grid;tile=gauges}"), Pick("Animate", "{animate;target=menus}", gbAnimate) };
     }
 
     void OpenTitle(int64_t n)
@@ -1226,6 +1227,304 @@ private:
 };
 
 
+// The same numbers three ways: today's slider, a wedge and a dial. The ones in a row share a number, so
+// moving one moves the others.
+class GaugesWin : public ZWin
+{
+public:
+    GaugesWin()
+    {
+        msWinName = "gauges";
+        mbAcceptsCursorMessages = true;
+        mIdleSleepMS = 1000;
+    }
+
+    bool Init() override
+    {
+        if (!ZWin::Init())
+            return false;
+
+        for (int64_t i = 0; i < kRows; i++)
+        {
+            const RowSpec& spec = kSpecs[i];
+            Row& row = mRows[i];
+            row.nValue = spec.nValue;
+
+            row.pSlider = new ZWinSlider(&row.nValue);
+            row.pSlider->SetSliderRange(spec.nMin, spec.nMax);
+            row.pSlider->mbSlot = true;
+            row.pSlider->mBehavior |= ZWinSlider::kPostOnMove;
+            row.pSlider->SetSliderSetMessage("{gauge_moved;target=gauges}");
+
+            row.pWedge = new ZWinWedge(&row.nValue);
+            row.pDial = new ZWinDial(&row.nValue);
+            row.pWedge->SetRange((double)spec.nMin, (double)spec.nMax, (double)spec.nDefault);
+            if (spec.bAngle)
+                row.pDial->SetAngle((double)spec.nMin, spec.nMax == 359 ? 360.0 : (double)spec.nMax, (double)spec.nDefault);
+            else
+                row.pDial->SetRange((double)spec.nMin, (double)spec.nMax, (double)spec.nDefault);
+            row.pWedge->SetText(spec.pName, spec.pUnit);
+            row.pDial->SetText("", spec.pUnit, 0, ZWinGauge::kTextInside);
+            for (ZWinGauge* pGauge : initializer_list<ZWinGauge*>{ row.pWedge, row.pDial })
+            {
+                pGauge->SetMessage("{gauge_moved;target=gauges}", true);
+                pGauge->SetEnabled(i != kRows - 1);
+            }
+            ChildAdd(row.pSlider);
+            ChildAdd(row.pWedge);
+            ChildAdd(row.pDial);
+        }
+
+        const char* kNames[kStanding] = { "Lows", "Mids", "Highs", "Tint", "Off" };
+        for (int64_t i = 0; i < kStanding; i++)
+        {
+            mStanding[i] = new ZWinWedge(&mnStanding[i]);
+            mStanding[i]->SetRange(i == 3 ? -50 : 0, i == 3 ? 50 : 100, 0);
+            mStanding[i]->SetText(kNames[i]);
+            mStanding[i]->SetEnabled(i != 4);
+            ChildAdd(mStanding[i]);
+        }
+        const double kSizes[kSmall] = { 2.2, 3.0, 4.0 };    // rows high
+        for (int64_t i = 0; i < kSmall; i++)
+        {
+            mfSmall[i] = kSizes[i];
+            mSmallDials[i] = new ZWinDial(&mnSmall);
+            mSmallDials[i]->SetAngle(0, 360);
+            mSmallDials[i]->SetText("", "\xC2\xB0", 0, ZWinGauge::kTextInside);
+            mSmallDials[i]->SetMessage("{gauge_moved;target=gauges}", true);
+            ChildAdd(mSmallDials[i]);
+            mSmallWedges[i] = new ZWinWedge(&mnSmallWedge);
+            mSmallWedges[i]->SetRange(0, 100, 50);
+            mSmallWedges[i]->SetText("", "", 0, ZWinGauge::kTextNone);
+            mSmallWedges[i]->SetMessage("{gauge_moved;target=gauges}", true);
+            ChildAdd(mSmallWedges[i]);
+        }
+
+        tListItems schemes;
+        for (const ZGUI::NamedScheme& scheme : ZGUI::GetSchemes())
+            schemes.push_back(ZListItem(scheme.name));
+        mpScheme = new ZWinDropDown(&mnScheme);
+        mpScheme->SetItems(schemes);
+        mpScheme->msOnChangeMessage = "{scheme_changed;target=gauges}";
+        ChildAdd(mpScheme);
+        const pair<const char*, const char*> kButtons[kKeys] = { { "Studio", "{skin;target=gauges;n=1}" }, { "Pro", "{skin;target=gauges;n=2}" }, { "Simple", "{skin;target=gauges;n=0}" }, { "The other controls", "{expand;target=grid;tile=gauges}" } };
+        for (int64_t i = 0; i < kKeys; i++)
+        {
+            mKeys[i] = new ZWinBtn();
+            mKeys[i]->mCaption.sText = kButtons[i].first;
+            mKeys[i]->msButtonMessage = kButtons[i].second;
+            ChildAdd(mKeys[i]);
+        }
+        mbMade = true;
+        Layout();
+        return true;
+    }
+
+    void SetArea(const ZRect& rArea) override
+    {
+        ZWin::SetArea(rArea);
+        if (mbMade)
+            Layout();
+    }
+
+    void ComputeLooks() override
+    {
+        mnScheme = ZGUI::FindSchemeIndex(gAppPalette.mColorMap);
+        if (mbMade)
+            Layout();
+        ZWin::ComputeLooks();
+    }
+
+    bool HandleMessage(const ZMessage& message) override
+    {
+        const string sType(message.GetType());
+        if (sType == "gauge_moved")
+        {
+            for (Row& row : mRows)
+                row.pSlider->Invalidate();      // the gauges see a changed number for themselves, in their own time
+            for (Row& row : mRows)
+            {
+                row.pWedge->Invalidate();
+                row.pDial->Invalidate();
+            }
+            for (int64_t i = 0; i < kSmall; i++)
+            {
+                mSmallDials[i]->Invalidate();
+                mSmallWedges[i]->Invalidate();
+            }
+            return true;
+        }
+        if (sType == "scheme_changed")
+        {
+            ZGUI::ApplyScheme(gAppPalette.mColorMap, ZGUI::GetSchemes()[mnScheme]);
+            gMessageSystem.Post("{theme_changed}");
+            return true;
+        }
+        if (sType == "skin")
+        {
+            // Simple has no docked panels and takes its look from the theme's finish alone.
+            const int64_t n = SH::ToInt(message.GetParam("n"));
+            D::gActive = n != 0;
+            D::gSkinChoice = n ? (D::eSkin)n : D::kSkinDock;
+            gMessageSystem.Post("{theme_changed}");
+            return true;
+        }
+        return ZWin::HandleMessage(message);
+    }
+
+    bool Paint() override
+    {
+        if (!PrePaintCheck())
+            return false;
+        const lock_guard<recursive_mutex> lock(mpSurface->GetMutex());
+        const D::Colors c(D::Palette());
+        ZBuffer* pDst = mpSurface.get();
+        pDst->Fill(c.frame);
+        for (const ZRect& r : { mrTable, mrSide, mrSizes })
+        {
+            D::Card(pDst, r, c.panel);
+            if (!D::Studio())
+                D::Outline(pDst, r, c.edge);
+        }
+        for (const Label& label : mLabels)
+            D::DrawLabel(pDst, label.sText, label.r, label.role, label.bFaint ? c.dim : c.title, label.pos, label.bFaint ? -1 : 600);
+        return ZWin::Paint();
+    }
+
+private:
+    static const int64_t kRows = 5, kStanding = 5, kSmall = 3, kKeys = 4;
+
+    struct RowSpec
+    {
+        const char* pName;
+        const char* pUnit;
+        int64_t     nMin, nMax, nDefault, nValue;
+        bool        bAngle;
+    };
+    inline static const RowSpec kSpecs[kRows] =
+    {
+        { "Contrast",   "",         0,    100, 0, 62,  false },
+        { "Brightness", "",         -100, 100, 0, -38, false },
+        { "Straighten", "\xC2\xB0", -45,  45,  0, 12,  true },
+        { "Turn",       "\xC2\xB0", 0,    359, 0, 135, true },
+        { "Disabled",   "%",        0,    100, 0, 40,  false },
+    };
+
+    struct Row
+    {
+        int64_t     nValue = 0;
+        ZWinSlider* pSlider = nullptr;
+        ZWinWedge*  pWedge = nullptr;
+        ZWinDial*   pDial = nullptr;
+    };
+    struct Label
+    {
+        string          sText;
+        ZRect           r;
+        ZGUI::eTextRole role;
+        ZGUI::ePosition pos;
+        bool            bFaint;
+    };
+
+    void Layout()
+    {
+        const D::Metrics m(D::Measure());
+        const int64_t w = mAreaLocal.Width(), h = mAreaLocal.Height();
+        const int64_t nEdge = m.nPad * 2;
+        mLabels.clear();
+
+        // The skins and the theme along the top.
+        const int64_t nKeyH = m.nRow * 5 / 4;
+        ZGUI::Style caption(D::Text(ZGUI::kTextBody, gAppPalette.Get(ZGUI::kRoleText), ZGUI::C));
+        int64_t x = nEdge;
+        for (ZWinBtn* pKey : mKeys)
+        {
+            const int64_t nW = D::TextW(pKey->mCaption.sText, ZGUI::kTextBody) + m.nText * 3;
+            pKey->SetCaptionStyle(caption);
+            pKey->SetArea(ZRect(x, nEdge, x + nW, nEdge + nKeyH));
+            x += nW + m.nPad;
+        }
+        caption.pos = ZGUI::LC;
+        mpScheme->SetStyle(caption);
+        mpScheme->SetArea(ZRect(x + nEdge, nEdge, min(w - nEdge, x + nEdge + m.nText * 16), nEdge + nKeyH));
+
+        const int64_t nTop = nEdge * 2 + nKeyH, nSplit = w * 62 / 100;
+        mrTable.Set(nEdge, nTop, nSplit, h - nEdge);
+        mrSide.Set(nSplit + nEdge, nTop, w - nEdge, nTop + (h - nEdge - nTop) * 52 / 100);
+        mrSizes.Set(mrSide.left, mrSide.bottom + nEdge, mrSide.right, h - nEdge);
+
+        // The table: a row a number, a column a control.
+        const ZRect rIn(mrTable.left + nEdge, mrTable.top + nEdge, mrTable.right - nEdge, mrTable.bottom - nEdge);
+        const int64_t nName = m.nText * 7;
+        const int64_t nCol = (rIn.Width() - nName) / 3, nRow = (rIn.Height() - m.nHeader) / kRows;
+        const char* kHeads[] = { "Today's slider", "Wedge", "Dial" };
+        for (int64_t i = 0; i < 3; i++)
+            mLabels.push_back({ kHeads[i], ZRect(rIn.left + nName + nCol * i, rIn.top, rIn.left + nName + nCol * (i + 1), rIn.top + m.nHeader), ZGUI::kTextBody, ZGUI::C, false });
+        for (int64_t i = 0; i < kRows; i++)
+        {
+            const int64_t y = rIn.top + m.nHeader + nRow * i, nMiddle = y + nRow / 2, xCol = rIn.left + nName;
+            mLabels.push_back({ kSpecs[i].pName, ZRect(rIn.left, y, rIn.left + nName, y + nRow), ZGUI::kTextBody, ZGUI::LC, true });
+            const int64_t nSide = nEdge, nWide = min(nCol - nSide * 2, m.nText * 17);
+            const int64_t xs = xCol + (nCol - nWide) / 2;
+            mRows[i].pSlider->SetArea(ZRect(xs, nMiddle - m.nRow / 2, xs + nWide, nMiddle + m.nRow / 2));
+            const int64_t nWedgeH = min(nRow - m.nPad, ZWinGauge::TextRowHeight() + m.nRow * 5 / 4);
+            mRows[i].pWedge->SetArea(ZRect(xs + nCol, nMiddle - nWedgeH / 2, xs + nCol + nWide, nMiddle - nWedgeH / 2 + nWedgeH));
+            const int64_t nDial = min(nRow - m.nPad, m.nText * 7);
+            mRows[i].pDial->SetArea(ZRect(xCol + nCol * 2 + (nCol - nDial) / 2, nMiddle - nDial / 2, xCol + nCol * 2 + (nCol + nDial) / 2, nMiddle - nDial / 2 + nDial));
+        }
+
+        // Standing.
+        const ZRect rUp(mrSide.left + nEdge, mrSide.top + nEdge, mrSide.right - nEdge, mrSide.bottom - nEdge);
+        mLabels.push_back({ "Standing", ZRect(rUp.left, rUp.top, rUp.right, rUp.top + m.nHeader), ZGUI::kTextBody, ZGUI::LC, false });
+        const int64_t nUp = rUp.Width() / kStanding;
+        for (int64_t i = 0; i < kStanding; i++)
+        {
+            const int64_t nW = min(nUp - m.nPad, m.nText * 5), xw = rUp.left + nUp * i + (nUp - nW) / 2;
+            mStanding[i]->SetArea(ZRect(xw, rUp.top + m.nHeader, xw + nW, rUp.bottom));
+        }
+
+        // How small they can go.
+        const ZRect rSm(mrSizes.left + nEdge, mrSizes.top + nEdge, mrSizes.right - nEdge, mrSizes.bottom - nEdge);
+        mLabels.push_back({ "Smaller and larger", ZRect(rSm.left, rSm.top, rSm.right, rSm.top + m.nHeader), ZGUI::kTextBody, ZGUI::LC, false });
+        int64_t xs = rSm.left;
+        int64_t yw = rSm.top + m.nHeader + m.nPad;
+        for (int64_t i = 0; i < kSmall; i++)
+        {
+            const int64_t nDial = (int64_t)(mfSmall[i] * m.nText);
+            mSmallDials[i]->SetArea(ZRect(xs, yw, xs + nDial, yw + nDial));
+            xs += nDial + nEdge;
+        }
+        const bool bBeside = rSm.right - xs > m.nText * 9;
+        if (!bBeside)
+        {
+            yw += (int64_t)(mfSmall[kSmall - 1] * m.nText) + m.nPad;
+            xs = rSm.left;
+        }
+        for (int64_t i = 0; i < kSmall; i++)
+        {
+            const int64_t nHigh = m.nText * (4 + i * 2) / 4;
+            mSmallWedges[i]->SetArea(ZRect(xs, yw, min(rSm.right, xs + m.nText * (7 + i * 4)), yw + nHigh));
+            yw += nHigh + m.nPad;
+        }
+        Invalidate();
+    }
+
+    Row         mRows[kRows];
+    int64_t     mnStanding[kStanding] = { 35, 60, 85, 18, 50 };
+    ZWinWedge*  mStanding[kStanding] = {};
+    int64_t     mnSmall = 300, mnSmallWedge = 70;
+    double      mfSmall[kSmall] = {};
+    ZWinDial*   mSmallDials[kSmall] = {};
+    ZWinWedge*  mSmallWedges[kSmall] = {};
+    ZWinBtn*    mKeys[kKeys] = {};
+    int64_t     mnScheme = -1;
+    ZWinDropDown* mpScheme = nullptr;
+    ZRect       mrTable, mrSide, mrSizes;
+    vector<Label> mLabels;
+    bool        mbMade = false;
+};
+
+
 // Lays the windows out, and again whenever the app's window changes size.
 class GridWin : public ZWin
 {
@@ -1253,6 +1552,9 @@ public:
         Add(new PolygonsTile(ZRect(2, 2, 3, 3)));
         Add(new FractalTile(ZRect(3, 2, 4, 3)));
         Add(new ShapesTile(ZRect(4, 2, 5, 3)));
+        Add(new GaugesWin(), ZRect());      // a page of its own, and the first to be seen
+        msExpanded = "gauges";
+        Layout();
         return true;
     }
 
@@ -1311,8 +1613,9 @@ private:
         for (const Cell& cell : mCells)
         {
             const bool bExpanded = cell.pWin->msWinName == msExpanded;
-            cell.pWin->SetArea(bExpanded ? mAreaLocal : CellArea(cell.rCells));
-            cell.pWin->SetVisible(bExpanded || msExpanded.empty());
+            const bool bPage = cell.rCells.right <= cell.rCells.left;       // only ever seen filling the app
+            cell.pWin->SetArea(bExpanded || bPage ? mAreaLocal : CellArea(cell.rCells));
+            cell.pWin->SetVisible(bExpanded || (msExpanded.empty() && !bPage));
             cell.pWin->Invalidate();
         }
         Invalidate();
@@ -1327,6 +1630,7 @@ void CreateWindows()
     // Fonts are otherwise saved to disk complete, which is quicker the next time but not when trying one after another.
     gpFontSystem->SetCaching(false);
     D::gSkinChoice = D::kSkinStudio;
+    D::gActive = true;
 
     GridWin* pGrid = new GridWin();
     pGrid->SetArea(grFullArea);

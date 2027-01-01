@@ -14,6 +14,7 @@
 #include "ZTickManager.h"
 #include "ZGraphicSystem.h"
 #include "ZScreenBuffer.h"
+#include "ZOneInstance.h"
 #include "ZScreens.h"
 #include <algorithm>
 #include <vector>
@@ -271,6 +272,7 @@ public:
         }
         else if (type == "hide_app" || type == "show_app")
         {
+            ZOneInstance::Listen(type == "show_app");
             ShowApp(type == "show_app");
         }
         else if (type == "set_app_title")
@@ -298,6 +300,8 @@ int main(int argc, char* argv[])
     gLogger.msLogFilename = sUserPath + "/" + szAppClass + "/" + szAppClass + ".log";
 
     ZFrameworkApp::InitRegistry(userDataPath);
+    if (ZOneInstance::HandOver(argc, argv))
+        return 0;
 
     if (!WinInitInstance(argc, argv))
         return FALSE;
@@ -307,6 +311,7 @@ int main(int argc, char* argv[])
 
     if (!ZFrameworkApp::Initialize(argc, argv, userDataPath))
         return FALSE;
+    ZOneInstance::Listen(true);
 
     uint64_t nTimeStamp = 0;
     uint64_t nLogFlushTimeStamp = gTimer.GetUSSinceEpoch();
@@ -472,6 +477,7 @@ int main(int argc, char* argv[])
     }
 
 
+    ZOneInstance::Listen(false);
     ZFrameworkApp::Shutdown();
 
     gDebug.Flush();
@@ -1595,6 +1601,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
         gMessageSystem.Post(ZMessage("pause", "set", "0"));
     }
         break;
+    case WM_COPYDATA:
+        return ZOneInstance::Received(hWnd, lParam) ? TRUE : DefWindowProcW(hWnd, message, wParam, lParam);
     case WM_DROPFILES:
     {
         // The first thing dropped, to whoever listens for "drop_files".

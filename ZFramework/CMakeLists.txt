@@ -88,9 +88,11 @@ ZWinRichDoc.h         ZWinRichDoc.cpp
 ZWinImage.h           ZWinImage.cpp
 ZWinKeyHints.h        ZWinKeyHints.cpp
 ZWinMenu.h            ZWinMenu.cpp
+ZSidecar.h            ZSidecar.cpp
 ZMainWin.h            ZMainWin.cpp
 ZWinPanel.h           ZWinPanel.cpp
 ZWinSlider.h          ZWinSlider.cpp
+ZWinGauge.h           ZWinGauge.cpp
 ZWinControlPanel.h    ZWinControlPanel.cpp
 ZWinText.h            ZWinText.cpp
 ZWinList.h            ZWinList.cpp
@@ -139,6 +141,7 @@ ZEmbedded.h           ZEmbedded.cpp
 ZSVG.h                ZSVG.cpp
 ZMemBuffer.h          ZMemBuffer.cpp
 ZMessageSystem.h      ZMessageSystem.cpp
+ZOneInstance.h        ZOneInstance.cpp
 Z3DMath.h
 ZStringHelpers.h      ZStringHelpers.cpp
 ZTickManager.h        ZTickManager.cpp

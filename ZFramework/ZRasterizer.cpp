@@ -1,5 +1,7 @@
 #include "ZRasterizer.h"
 #include "ZTypes.h"
+#include <algorithm>
+#include <future>
 
 uint64_t    ZRasterizer::mnProcessedVertices;   // for debugging
 uint64_t    ZRasterizer::mnDrawnPixels;
@@ -341,6 +343,22 @@ inline void ZRasterizer::SetupScanline(double fScanLine, double& fClipLeft, doub
 }
 
 
+// Every edge level with one texture row or plumb with one texture column: no rotation, and neither shear nor
+// quarter turn in the texture. Each scanline then takes its pixels from the same columns.
+static bool IsUpright(const tUVVertexArray& verts)
+{
+    if (verts.size() != 4)
+        return false;
+    for (size_t i = 0; i < 4; i++)
+    {
+        const ZUVVertex& a = verts[i];
+        const ZUVVertex& b = verts[(i + 1) % 4];
+        if (!(a.y == b.y && a.v == b.v) && !(a.x == b.x && a.u == b.u))
+            return false;
+    }
+    return true;
+}
+
 bool ZRasterizer::RasterizeWithAlpha(ZBuffer* pDestination, ZBuffer* pTexture, tUVVertexArray& vertexArray, const ZRect* pClip, uint8_t nAlpha)
 {
     if (nAlpha < 8)
@@ -359,6 +377,97 @@ bool ZRasterizer::RasterizeWithAlpha(ZBuffer* pDestination, ZBuffer* pTexture, t
 
     ZASSERT(pDestination->GetPixels() != nullptr);
     SetupRasterization(pDestination, vertexArray, rDest, pClip, fClipLeft, fClipRight, nTopScanLine, nBottomScanLine);
+
+    // The common case, a photo neither turned nor faded: the columns are worked out once, and the rows copied,
+    // on a few threads if there is enough of it. Copying also keeps white white; blending at 255 loses a level.
+    if (nAlpha == 255 && nBottomScanLine > nTopScanLine && IsUpright(vertexArray))
+    {
+        struct Line { int64_t nX, nPixels; double fU, fV, fDU; };
+        auto LineAt = [&](int64_t nScanLine)
+        {
+            ZUVVertex lineMin, lineMax;
+            double fLength, fDV;
+            Line line;
+            SetupScanline((double)nScanLine, fClipLeft, fClipRight, lineMin, lineMax, vertexArray, fLength, line.fU, line.fV, line.fDU, fDV);
+            line.nX = (int64_t)lineMin.x;
+            line.nPixels = (int64_t)lineMax.x - line.nX;
+            return line;
+        };
+        auto ColumnsOf = [fTextureW](const Line& line, std::vector<int32_t>& columns)
+        {
+            columns.resize((size_t)std::max<int64_t>(0, line.nPixels));
+            double fU = line.fU;
+            for (int32_t& nColumn : columns)
+            {
+                nColumn = (int32_t)(fU * fTextureW);
+                fU += line.fDU;
+            }
+        };
+
+        const Line first = LineAt((nTopScanLine + nBottomScanLine) / 2);
+        std::vector<int32_t> shared;
+        ColumnsOf(first, shared);
+
+        auto Rows = [&](int64_t nFrom, int64_t nTo)
+        {
+            std::vector<int32_t> own;
+            for (int64_t nScanLine = nFrom; nScanLine < nTo; nScanLine++)
+            {
+                const Line line = LineAt(nScanLine);
+                if (line.nPixels <= 0)
+                    continue;
+                const bool bShared = line.nPixels == first.nPixels && line.fU == first.fU && line.fDU == first.fDU;
+                if (!bShared)
+                    ColumnsOf(line, own);
+                const int32_t* pColumns = bShared ? shared.data() : own.data();
+                const int64_t nCount = line.nPixels;
+                const uint32_t* pSource = pSourcePixels + (int64_t)(line.fV * fTextureH) * nTextureStride;
+                uint32_t* pDest = pDestination->GetPixels() + nScanLine * nDestStride + line.nX;
+                ZASSERT(line.nX + nCount <= rDest.right);
+
+                // The destination's alpha stays as it is, and a clear source pixel leaves it all alone.
+                if (pColumns[nCount - 1] - pColumns[0] == nCount - 1)
+                {
+                    // Actual size: the columns follow one another.
+                    pSource += pColumns[0];
+                    uint32_t nAll = 0xff000000;
+                    for (int64_t i = 0; i < nCount; i++)
+                        nAll &= pSource[i];
+                    if (nAll == 0xff000000)
+                    {
+                        for (int64_t i = 0; i < nCount; i++)
+                            pDest[i] = (pDest[i] & 0xff000000) | (pSource[i] & 0x00ffffff);
+                        continue;
+                    }
+                    for (int64_t i = 0; i < nCount; i++)
+                    {
+                        if (pSource[i] >> 24)
+                            pDest[i] = (pDest[i] & 0xff000000) | (pSource[i] & 0x00ffffff);
+                    }
+                    continue;
+                }
+                for (int64_t i = 0; i < nCount; i++)
+                {
+                    const uint32_t nCol = pSource[pColumns[i]];
+                    if (nCol >> 24)
+                        pDest[i] = (pDest[i] & 0xff000000) | (nCol & 0x00ffffff);
+                }
+            }
+        };
+
+        const int64_t nRows = nBottomScanLine - nTopScanLine;
+        const int64_t nParts = nRows * first.nPixels < 256 * 1024 ? 1 : std::min<int64_t>({ 4, nRows, (int64_t)renderPool.num_workers() + 1 });
+        std::vector<std::future<void>> parts;
+        for (int64_t i = 1; i < nParts; i++)
+            parts.push_back(renderPool.enqueue([&Rows, nTopScanLine, nRows, nParts, i]() { Rows(nTopScanLine + nRows * i / nParts, nTopScanLine + nRows * (i + 1) / nParts); }));
+        Rows(nTopScanLine, nTopScanLine + nRows / nParts);
+        for (std::future<void>& part : parts)
+            part.get();
+
+        mnDrawnPixels += nRows * std::max<int64_t>(0, first.nPixels);
+        mnProcessedVertices += vertexArray.size();
+        return true;
+    }
 
     for (int64_t nScanLine = nTopScanLine; nScanLine < nBottomScanLine; nScanLine++)
     {
