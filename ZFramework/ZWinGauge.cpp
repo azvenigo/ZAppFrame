@@ -422,8 +422,10 @@ void ZWinWedge::PaintShape(ZBuffer* pDst, const ZRect& r)
     const double fZero = bBoth ? Norm(0.0) * fLong : 0.0;
     const double fAt = Norm(GetValue()) * fLong;
     const double fDefault = Norm(mfDefault) * fLong;
-    const double fHead = HeadHalf((double)(bStanding ? r.Width() : r.Height()));    // half the thumb's head, and its bar
-    const double fBar = max(1.0, fHead * 0.3) + (Hot() ? 0.5 : 0.0);
+    const double fBar = max(1.3, HeadHalf((double)(bStanding ? r.Width() : r.Height())) * 0.4) + (Hot() ? 0.5 : 0.0);    // half the thumb's width
+    const double fAtRun = fAt < fZero ? fZero : fLong - fZero;
+    const double fTop = fTip + (fHigh - fTip) * fabs(fAt - fZero) / max(1.0, fAtRun);     // the slope's height there
+    const double fPillLow = -2.0, fPillTop = max(fTop + 2.0, fPillLow + 8.0);
 
     for (int64_t y = r.top; y < r.bottom; y++)
     {
@@ -470,9 +472,8 @@ void ZWinWedge::PaintShape(ZBuffer* pDst, const ZRect& r)
             else if (fDefault > fBar * 2)
                 Blend(pDst, x, y, look.nTick, Cover(fabs(u - fDefault) - 0.5) * Cover(v) * Cover(-v - fMargin));
 
-            // The thumb: a bar across it with a head over the slope.
-            const double fThumb = min(Box(u - fAt, v - fHigh / 2, fBar, fHigh / 2 + 1.5, look.bRound ? fBar : 0.0),
-                Box(u - fAt, v - fHigh + fBar * 0.5, fHead, fBar, look.bRound ? fBar : 0.0));
+            // The thumb: a bar from just under the flat side to just over the slope.
+            const double fThumb = Box(u - fAt, v - (fPillLow + fPillTop) / 2, fBar, (fPillTop - fPillLow) / 2, look.bRound ? fBar : 0.0);
             if (Focused())
                 Blend(pDst, x, y, WithAlpha(look.nFill, 0xb0), Cover(fThumb - fBar - 1.5));
             Blend(pDst, x, y, look.nMarkEdge, Cover(fThumb - 1.0));

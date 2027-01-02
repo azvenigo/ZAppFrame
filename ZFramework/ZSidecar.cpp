@@ -37,17 +37,14 @@ namespace ZGUI
         mrBody.Set(x, y, x + nW, y + h);
 
         mnStart = mnEnd = 0;
-        if (mnGap == 0)
-        {
-            const int64_t nCove = mnRadius * 2, nKeep = mnRadius + nCove;
-            mnStart = mrBody.top - rFrom.top >= nKeep ? nCove : 0;
-            mnEnd = rFrom.bottom - mrBody.bottom >= nKeep ? nCove : 0;
-        }
+        const int64_t nCove = mnGap ? min(mnRadius / 2, mnGap / 2) : mnRadius * 2, nKeep = mnRadius + nCove;
+        mnStart = (mnGap ? rTab.top - mrBody.top : mrBody.top - rFrom.top) >= nKeep ? nCove : 0;
+        mnEnd = (mnGap ? mrBody.bottom - rTab.bottom : rFrom.bottom - mrBody.bottom) >= nKeep ? nCove : 0;
 
         // One pixel over the line of what it comes out of, which the opening takes away.
         mrWindow = mrBody;
-        mrWindow.top = min(mrBody.top - mnStart, mnGap ? rTab.top : mrBody.top);
-        mrWindow.bottom = max(mrBody.bottom + mnEnd, mnGap ? rTab.bottom : mrBody.bottom);
+        mrWindow.top = mnGap ? min(mrBody.top, rTab.top) : mrBody.top - mnStart;
+        mrWindow.bottom = mnGap ? max(mrBody.bottom, rTab.bottom) : mrBody.bottom + mnEnd;
         if (side == kRight)
             mrWindow.left = rFrom.right - 1;
         else
@@ -87,13 +84,35 @@ namespace ZGUI
             return Join(fBody, fFrom, (double)(y < (mrBody.top + mrBody.bottom) / 2.0 ? mnStart : mnEnd));
         }
 
-        // The neck is between the tab's round corners, and goes on into both. Its coves share the gap.
+        // The tab runs straight on into the body, past its round corners. Where one's side is level with the
+        // other's the line goes on, and where it isn't a small cove takes it round.
         const double fBody = Box(x, y, (double)mrBody.left, (double)mrBody.top, (double)mrBody.right, (double)mrBody.bottom, fRadius);
-        const double fIn = min(fRadius, mrTab.Height() / 3.0), fOver = fRadius + 4.0;
-        const double l = mSide == kRight ? mrFrom.right - fOver : mrBody.right - fOver, r = mSide == kRight ? mrBody.left + fOver : mrFrom.left + fOver;
-        const double fNeck = Box(x, y, l, mrTab.top + fIn, r, mrTab.bottom - fIn, 0.0);
-        const double fCove = min(fRadius, mnGap / 2.0);
-        return Join(Join(fBody, fNeck, fCove), fFrom, fCove);
+        const double fOver = fRadius * 2 + 4.0;
+        const double l = mSide == kRight ? (double)mrTab.left : mrBody.right - fOver, r = mSide == kRight ? mrBody.left + fOver : (double)mrTab.right;
+        const double fTab = Box(x, y, l, (double)mrTab.top, r, (double)mrTab.bottom, min(fRadius, mrTab.Height() / 2.0));
+        const int64_t nCove = y < (mrTab.top + mrTab.bottom) / 2.0 ? mnStart : mnEnd;
+        return min(fFrom, nCove > 0 ? Join(fBody, fTab, (double)nCove) : min(fBody, fTab));
+    }
+
+    void Sidecar::PaintFrom(ZBuffer* pDst, int64_t x, int64_t y, uint32_t nFill, uint32_t nLine) const
+    {
+        if (!pDst)
+            return;
+        const ZRect rArea(pDst->GetArea());
+        for (int64_t j = 0; j < mrFrom.Height(); j++)
+        {
+            for (int64_t i = 0; i < mrFrom.Width(); i++)
+            {
+                if (!rArea.PtInRect(x + i, y + j))
+                    continue;
+                const double fOut = Outside(mrFrom.left + i + 0.5, mrFrom.top + j + 0.5);
+                const double fShape = clamp(0.5 - fOut, 0.0, 1.0), fInside = clamp(-0.5 - fOut, 0.0, 1.0);
+                if (fShape <= 0.0)
+                    continue;
+                const uint32_t nCol = fInside >= 1.0 ? nFill : COL::AlphaBlend_Col2Alpha(nFill, nLine, (uint32_t)(fInside * 255.0 + 0.5));
+                pDst->SetPixel(x + i, y + j, 0xff000000 | (fShape >= 1.0 ? nCol : COL::AlphaBlend_Col2Alpha(nCol, pDst->GetPixel(x + i, y + j), (uint32_t)(fShape * 255.0 + 0.5))));
+            }
+        }
     }
 
     void Sidecar::Paint(ZBuffer* pDst, uint32_t nFill, uint32_t nLine) const
