@@ -119,6 +119,7 @@ public:
     std::recursive_mutex& PaintMutex() { return mpSurface->GetMutex(); }   // once Init has run
 
     uint32_t            mFillColor;
+    uint32_t            mCheckerColor = 0;  // kCheckerUnderAlpha's squares: this and a step off it; 0 takes the app palette's base
     uint32_t            mFrameColor;    // a thin outline around the image, to mark it without tinting everything around it; 0 for none
 
     // kShowCaptionOnMouseOver shows the captions only near the window's edges. A caption meant to be

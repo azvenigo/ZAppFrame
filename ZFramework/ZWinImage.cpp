@@ -18,8 +18,6 @@ using namespace std;
 
 static const double kDegree = 3.14159265358979323846 / 180.0;
 static const uint32_t kCropDim = 0xc0000000;    // over what a crop would cut
-static const uint32_t kCheckerDark = 0xff404040;    // the two squares under a see-through picture: close enough
-static const uint32_t kCheckerLight = 0xff4e4e4e;   // to stay quiet, light enough for black artwork to show
 
 ZWinImage::ZWinImage()
 {
@@ -1816,6 +1814,11 @@ void ZWinImage::PaintChecker(const ZRect& rImage)
         return;
 
     const int64_t nSquare = std::max<int64_t>(6, 8 * gnDPI / 96);
+
+    // One square is the theme's ground and the other a short step toward its contrast: dark squares under
+    // a dark theme and light ones under a light, quiet either way.
+    const uint32_t nCol = 0xff000000 | (mCheckerColor ? mCheckerColor : gAppPalette.Get(ZGUI::kRoleBase));
+    const uint32_t nCols[2] = { nCol, ZGUI::MixCol(nCol, ZGUI::IsDarkCol(nCol) ? 0xffffffff : 0xff000000, 8) };
     const int64_t nW = r.Width();
 
     // The two kinds of row, once each.
@@ -1824,7 +1827,7 @@ void ZWinImage::PaintChecker(const ZRect& rImage)
     {
         rows[i].resize((size_t)nW);
         for (int64_t x = 0; x < nW; x++)
-            rows[i][x] = (((r.left + x - rImage.left) / nSquare + i) & 1) ? kCheckerLight : kCheckerDark;
+            rows[i][x] = (((r.left + x - rImage.left) / nSquare + i) & 1) ? nCols[1] : nCols[0];
     }
 
     uint32_t* pDst = mpSurface->GetPixels();
