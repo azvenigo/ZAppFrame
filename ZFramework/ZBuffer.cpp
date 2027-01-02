@@ -2828,17 +2828,27 @@ bool ZBuffer::BltScaledArea(ZBuffer* pSrc, bool bMultithreaded)
     uint32_t* pDstPixels = mpPixels;
 
     // One unpacked source pixel: its four channels (B,G,R,A in memory order) as floats.
-    auto Unpack = [](uint32_t nCol) -> __m128
+    auto UnpackOpaque = [](uint32_t nCol) -> __m128
     {
         return _mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128((int)nCol)));
+    };
+
+    // With see-through pixels the colors are averaged by how much of each shows, and divided back out
+    // at the end. Averaged plainly, the color stored under a clear pixel (usually black) darkens every edge.
+    const bool bAlpha = pSrc->mbHasAlphaPixels;
+    auto UnpackWeighted = [](uint32_t nCol) -> __m128
+    {
+        const float fA = (float)(nCol >> 24) * (1.0f / 255.0f);
+        return _mm_mul_ps(_mm_cvtepi32_ps(_mm_cvtepu8_epi32(_mm_cvtsi32_si128((int)nCol))), _mm_set_ps(1.0f, fA, fA, fA));
     };
 
     // Destination rows in contiguous chunks per thread. Each thread keeps the last horizontally filtered
     // source row, as a row straddling two destination rows is the last of one and the first of the next.
     //
     // Captured by value, the tap tables as raw pointers: with references MSVC re-reads each one after every
-    // store it cannot prove leaves it alone, and scaling is a third slower.
-    auto ScaleRows = [=, tapStart = tapStart.data(), tapCount = tapCount.data(), tapWeight = tapWeight.data()](int64_t nFirstRow, int64_t nEndRow)
+    // store it cannot prove leaves it alone, and scaling is a third slower. Unpack is a parameter so that
+    // each of the two is compiled into its own copy of the loops.
+    auto ScaleRows = [=, tapStart = tapStart.data(), tapCount = tapCount.data(), tapWeight = tapWeight.data()](const auto& Unpack, int64_t nFirstRow, int64_t nEndRow)
     {
         std::vector<__m128> hRow(nDstW);
         std::vector<__m128> acc(nDstW);
@@ -2886,7 +2896,17 @@ bool ZBuffer::BltScaledArea(ZBuffer* pSrc, bool bMultithreaded)
             uint32_t* pOut = pDstPixels + y * nDstW;
             for (int64_t x = 0; x < nDstW; x++)
             {
-                __m128i n = _mm_cvtps_epi32(_mm_mul_ps(acc[x], norm));     // rounds to nearest
+                __m128 v = _mm_mul_ps(acc[x], norm);
+                if (bAlpha)
+                {
+                    const float fA = _mm_cvtss_f32(_mm_shuffle_ps(v, v, _MM_SHUFFLE(3, 3, 3, 3)));
+                    if (fA > 0.0f)
+                    {
+                        const float fBack = 255.0f / fA;
+                        v = _mm_mul_ps(v, _mm_set_ps(1.0f, fBack, fBack, fBack));
+                    }
+                }
+                __m128i n = _mm_cvtps_epi32(v);     // rounds to nearest
                 n = _mm_packus_epi32(n, n);
                 n = _mm_packus_epi16(n, n);
                 pOut[x] = (uint32_t)_mm_cvtsi128_si32(n);
@@ -2901,7 +2921,13 @@ bool ZBuffer::BltScaledArea(ZBuffer* pSrc, bool bMultithreaded)
     std::atomic<bool> bFailed{ false };
     auto Chunk = [&](int64_t i)
     {
-        if (!ZGuarded("scale an image", [&]() { ScaleRows(nDstH * i / nThreads, nDstH * (i + 1) / nThreads); }))
+        if (!ZGuarded("scale an image", [&]()
+            {
+                if (bAlpha)
+                    ScaleRows(UnpackWeighted, nDstH * i / nThreads, nDstH * (i + 1) / nThreads);
+                else
+                    ScaleRows(UnpackOpaque, nDstH * i / nThreads, nDstH * (i + 1) / nThreads);
+            }))
             bFailed = true;
     };
 

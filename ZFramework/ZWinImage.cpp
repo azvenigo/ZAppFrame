@@ -18,6 +18,8 @@ using namespace std;
 
 static const double kDegree = 3.14159265358979323846 / 180.0;
 static const uint32_t kCropDim = 0xc0000000;    // over what a crop would cut
+static const uint32_t kCheckerDark = 0xff404040;    // the two squares under a see-through picture: close enough
+static const uint32_t kCheckerLight = 0xff4e4e4e;   // to stay quiet, light enough for black artwork to show
 
 ZWinImage::ZWinImage()
 {
@@ -1064,6 +1066,11 @@ bool ZWinImage::Paint()
             {
                 PaintTurned(pScaled ? pScaled.get() : pRenderImage.get(), ImageToWindow(mrCropPreview));
             }
+            else if ((mBehavior & kCheckerUnderAlpha) && pRenderImage->mbHasAlphaPixels)
+            {
+                PaintChecker(rRenderArea);
+                PaintBlended(pScaled ? pScaled.get() : pRenderImage.get(), rRenderArea);
+            }
             else if (pScaled)
             {
                 ZRect rScaledSrc(pScaled->GetArea());
@@ -1796,6 +1803,103 @@ void ZWinImage::ClearCrop(bool bRefit)
             Refit();
     }
     mfRoomZoom = 0.0;
+}
+
+// A checkerboard where the picture goes, for its see-through parts to show against. The squares keep their
+// size on screen at any zoom and are counted from the picture's corner, so they move with it.
+void ZWinImage::PaintChecker(const ZRect& rImage)
+{
+    ZRect r(rImage);
+    r.Intersect(mAreaLocal);
+    r.Intersect(mpSurface->GetArea());
+    if (r.Width() <= 0 || r.Height() <= 0)
+        return;
+
+    const int64_t nSquare = std::max<int64_t>(6, 8 * gnDPI / 96);
+    const int64_t nW = r.Width();
+
+    // The two kinds of row, once each.
+    std::vector<uint32_t> rows[2];
+    for (int64_t i = 0; i < 2; i++)
+    {
+        rows[i].resize((size_t)nW);
+        for (int64_t x = 0; x < nW; x++)
+            rows[i][x] = (((r.left + x - rImage.left) / nSquare + i) & 1) ? kCheckerLight : kCheckerDark;
+    }
+
+    uint32_t* pDst = mpSurface->GetPixels();
+    const int64_t nDstW = mpSurface->GetArea().Width();
+    for (int64_t y = r.top; y < r.bottom; y++)
+        memcpy(pDst + y * nDstW + r.left, rows[((y - rImage.top) / nSquare) & 1].data(), (size_t)nW * sizeof(uint32_t));
+}
+
+// The picture over what is already on the surface, each pixel by its own alpha. pSource is the image or a
+// copy of it scaled to rImage. The nearest pixel, as when the image is copied; a band of rows to a thread.
+void ZWinImage::PaintBlended(ZBuffer* pSource, const ZRect& rImage)
+{
+    const int64_t nSrcW = pSource->GetArea().Width();
+    const int64_t nSrcH = pSource->GetArea().Height();
+    ZRect r(rImage);
+    r.Intersect(mAreaLocal);
+    r.Intersect(mpSurface->GetArea());
+    if (!pSource->GetPixels() || nSrcW <= 0 || nSrcH <= 0 || r.Width() <= 0 || r.Height() <= 0)
+        return;
+
+    // The source column under the middle of each window column.
+    const int64_t nW = r.Width();
+    std::vector<int32_t> columns((size_t)nW);
+    for (int64_t x = 0; x < nW; x++)
+        columns[x] = (int32_t)std::min<int64_t>(((2 * (r.left + x - rImage.left) + 1) * nSrcW) / (2 * rImage.Width()), nSrcW - 1);
+
+    const uint32_t* pSrc = pSource->GetPixels();
+    uint32_t* pDst = mpSurface->GetPixels();
+    const int64_t nDstW = mpSurface->GetArea().Width();
+
+    auto Rows = [&](int64_t y0, int64_t y1)
+    {
+        for (int64_t y = y0; y < y1; y++)
+        {
+            const int64_t nSrcY = std::min<int64_t>(((2 * (y - rImage.top) + 1) * nSrcH) / (2 * rImage.Height()), nSrcH - 1);
+            const uint32_t* pFrom = pSrc + nSrcY * nSrcW;
+            uint32_t* pRow = pDst + y * nDstW + r.left;
+            for (int64_t x = 0; x < nW; x++)
+            {
+                const uint32_t c = pFrom[columns[x]];
+                const uint32_t a = c >> 24;
+                if (a == 255)
+                {
+                    pRow[x] = c;
+                }
+                else if (a > 0)
+                {
+                    // Two channels at a time, divided by 255 and rounded: 255 over 255 has to stay 255.
+                    const uint32_t d = pRow[x];
+                    uint32_t rb = (c & 0xff00ff) * a + (d & 0xff00ff) * (255 - a) + 0x800080;
+                    rb = ((rb + ((rb >> 8) & 0xff00ff)) >> 8) & 0xff00ff;
+                    uint32_t g = ((c >> 8) & 0xff) * a + ((d >> 8) & 0xff) * (255 - a) + 0x80;
+                    g = (g + (g >> 8)) >> 8;
+                    pRow[x] = 0xff000000 | rb | (g << 8);
+                }
+            }
+        }
+    };
+
+    // A small picture isn't worth starting threads for.
+    const int64_t nThreads = nW * r.Height() < 256 * 1024 ? 1 : std::clamp<int64_t>((int64_t)std::thread::hardware_concurrency(), 1, 8);
+    const int64_t nBand = std::max<int64_t>(1, (r.Height() + nThreads - 1) / nThreads);
+    std::vector<std::thread> workers;
+    int64_t yNext = r.top + nBand;
+    ZGuarded("start a drawing thread", [&]()
+    {
+        workers.reserve((size_t)nThreads);
+        for (; yNext < r.bottom; yNext += nBand)
+            workers.emplace_back(Rows, yNext, std::min(yNext + nBand, r.bottom));
+    });
+    Rows(r.top, std::min(r.top + nBand, r.bottom));
+    if (yNext < r.bottom)
+        Rows(yNext, r.bottom);      // the rows no thread was given
+    for (std::thread& worker : workers)
+        worker.join();
 }
 
 // The picture turned, over whatever of the window it reaches. rKeep is the crop, in the window: inside it,

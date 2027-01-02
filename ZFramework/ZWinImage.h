@@ -26,6 +26,7 @@ public:
         kSelectableArea         = 1 << 7,
         kNotifyOnClick          = 1 << 8,
         kLaunchGeolocation      = 1 << 9,
+        kCheckerUnderAlpha      = 1 << 10,  // a picture with see-through pixels is blended over a checkerboard, not copied over the fill
     };
 
     enum eViewState : uint32_t
@@ -234,6 +235,8 @@ private:
     void        MakeRoom(int64_t nAside);
     void        ClearCrop(bool bRefit);
     void        PaintTurned(ZBuffer* pSource, const ZRect& rKeep);
+    void        PaintChecker(const ZRect& rImage);
+    void        PaintBlended(ZBuffer* pSource, const ZRect& rImage);
     void        PaintTurnGuides(const ZRect& rKeep);
     int64_t     TurnKnobRadius() const;
     ZFPoint     TurnKnob(const ZRect& rKeep) const; // the middle of the turning handle, in the window
